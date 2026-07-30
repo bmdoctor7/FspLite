@@ -14,6 +14,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/LocalPlayer.h"
 #include "Net/UnrealNetwork.h"
+#include "Player/FspPlayerController.h"
 #include "UObject/ConstructorHelpers.h"
 
 ASnakePawn::ASnakePawn()
@@ -94,7 +95,9 @@ void ASnakePawn::Tick(const float DeltaTime)
 
 	PresentationAlpha = FMath::Min(
 		1.0f,
-		PresentationAlpha + DeltaTime * FspLiteSimulation::LogicFrameRate);
+		PresentationAlpha + DeltaTime * (HasAuthority()
+			? FspLiteSimulation::ServerFrameRate
+			: FspLiteSimulation::LogicFrameRate));
 	const FVector Location = FMath::Lerp(
 		PresentationStartLocation,
 		PresentationTargetLocation,
@@ -145,7 +148,7 @@ void ASnakePawn::GetLifetimeReplicatedProps(
 	TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-	DOREPLIFETIME(ASnakePawn, SimulationState);
+	DOREPLIFETIME_CONDITION(ASnakePawn, SimulationState, COND_InitialOnly);
 }
 
 void ASnakePawn::ApplySimulationFrame(
@@ -217,17 +220,10 @@ void ASnakePawn::SubmitTurnInput(const int16 QuantizedTurnInput)
 	{
 		return;
 	}
-	if (HasAuthority())
+	if (AFspPlayerController* FrameController = Cast<AFspPlayerController>(GetController()))
 	{
-		ServerTurnInput = QuantizedTurnInput;
-		return;
+		FrameController->SetLocalTurnInput(QuantizedTurnInput);
 	}
-	ServerSetTurnInput(QuantizedTurnInput);
-}
-
-void ASnakePawn::ServerSetTurnInput_Implementation(const int16 QuantizedTurnInput)
-{
-	ServerTurnInput = QuantizedTurnInput;
 }
 
 void ASnakePawn::OnRep_SimulationState(const FSimpleSnakeSimulationState PreviousState)

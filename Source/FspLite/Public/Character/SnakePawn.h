@@ -26,7 +26,6 @@ public:
 	virtual void PawnClientRestart() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
-	int16 GetServerTurnInput() const { return ServerTurnInput; }
 	void ApplySimulationFrame(int64 Frame, int16 QuantizedTurnInput);
 
 protected:
@@ -39,9 +38,6 @@ private:
 	void HandleLookInput(const FInputActionValue& Value);
 	void SubmitTurnInput(int16 QuantizedTurnInput);
 	void UpdatePresentationTarget(bool bSnap);
-
-	UFUNCTION(Server, Unreliable)
-	void ServerSetTurnInput(int16 QuantizedTurnInput);
 
 	UFUNCTION()
 	void OnRep_SimulationState(FSimpleSnakeSimulationState PreviousState);
@@ -79,7 +75,6 @@ private:
 	UPROPERTY(ReplicatedUsing = OnRep_SimulationState)
 	FSimpleSnakeSimulationState SimulationState;
 
-	int16 ServerTurnInput = 0;
 	float PresentationHeight = 0.0f;
 	float PresentationAlpha = 1.0f;
 	FVector PresentationStartLocation = FVector::ZeroVector;

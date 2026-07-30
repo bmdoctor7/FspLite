@@ -19,7 +19,10 @@ bool FSimpleSnakeFixedFrameMovementTest::RunTest(const FString& Parameters)
 	const int32 DistancePerFrame = FMath::RoundToInt(
 		static_cast<double>(FspLiteSimulation::MoveSpeed)
 		/ FspLiteSimulation::LogicFrameRate);
-	TestEqual(TEXT("One second advances the expected number of frames"), State.Frame, 30ll);
+	TestEqual(
+		TEXT("One second advances the expected number of frames"),
+		State.Frame,
+		static_cast<int64>(FspLiteSimulation::LogicFrameRate));
 	TestEqual(
 		TEXT("Neutral input moves forward by the fixed distance"),
 		State.Location.X,
@@ -40,7 +43,8 @@ bool FSimpleSnakeDeterminismTest::RunTest(const FString& Parameters)
 	FSimpleSnakeSimulationState SecondRun;
 	for (int32 Frame = 0; Frame < 180; ++Frame)
 	{
-		const int16 Input = static_cast<int16>(((Frame / 30) % 3 - 1) * MAX_int16);
+		const int16 Input = static_cast<int16>(
+			((Frame / FspLiteSimulation::LogicFrameRate) % 3 - 1) * MAX_int16);
 		FSimpleSnakeMovement::Step(FirstRun, Input);
 		FSimpleSnakeMovement::Step(SecondRun, Input);
 	}

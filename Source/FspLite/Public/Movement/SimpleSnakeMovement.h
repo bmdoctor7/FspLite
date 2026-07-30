@@ -5,13 +5,26 @@
 
 namespace FspLiteSimulation
 {
-	inline constexpr int32 LogicFrameRate = 30;
+	inline constexpr int32 LogicFrameRate = 60;
+	inline constexpr int32 ServerFrameRate = 30;
+	inline constexpr int32 ClientFrameRateMultiple = LogicFrameRate / ServerFrameRate;
 	inline constexpr int32 PositionUnitsPerCentimeter = 100;
 	inline constexpr int32 YawUnitsPerDegree = 1000;
 	inline constexpr int32 MoveSpeed = 400 * PositionUnitsPerCentimeter;
 	inline constexpr int32 TurnRate = 120 * YawUnitsPerDegree;
 	inline constexpr int32 FrameBroadcastRedundancy = 8;
+	inline constexpr int32 InputRedundancy = 3;
+	inline constexpr int32 InputDelayServerFrames = 2;
+	inline constexpr int32 MaxInputLeadServerFrames = 60;
+	inline constexpr int32 MaxServerFrameHistory = 120;
 	inline constexpr int32 MaxFramesPerTick = 8;
+
+	static_assert(LogicFrameRate % ServerFrameRate == 0);
+
+	inline int64 GetFirstLogicFrame(const int64 ServerFrame)
+	{
+		return (ServerFrame - 1) * ClientFrameRateMultiple + 1;
+	}
 }
 
 USTRUCT()

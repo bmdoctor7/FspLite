@@ -6,7 +6,28 @@
 class ASnakePawn;
 
 USTRUCT()
-struct FSPLITE_API FSimpleSnakeFrameCommand
+struct FSPLITE_API FFspVKey
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	int64 TargetServerFrame = 0;
+
+	UPROPERTY()
+	int16 QuantizedTurnInput = 0;
+};
+
+USTRUCT()
+struct FSPLITE_API FFspInputPacket
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	TArray<FFspVKey> VKeys;
+};
+
+USTRUCT()
+struct FSPLITE_API FFspPlayerFrameInput
 {
 	GENERATED_BODY()
 
@@ -18,19 +39,19 @@ struct FSPLITE_API FSimpleSnakeFrameCommand
 };
 
 USTRUCT()
-struct FSPLITE_API FSimpleFrameCommandSet
+struct FSPLITE_API FFspServerFrame
 {
 	GENERATED_BODY()
 
 	UPROPERTY()
-	int64 Frame = 0;
+	int64 ServerFrame = 0;
 
 	UPROPERTY()
-	TArray<FSimpleSnakeFrameCommand> Commands;
+	TArray<FFspPlayerFrameInput> Inputs;
 };
 
 USTRUCT()
-struct FSPLITE_API FSimpleFrameBatch
+struct FSPLITE_API FFspFrameBatch
 {
 	GENERATED_BODY()
 
@@ -38,5 +59,5 @@ struct FSPLITE_API FSimpleFrameBatch
 	int64 LatestServerFrame = 0;
 
 	UPROPERTY()
-	TArray<FSimpleFrameCommandSet> Frames;
+	TArray<FFspServerFrame> Frames;
 };
