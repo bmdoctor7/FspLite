@@ -1,34 +1,241 @@
-// Fill out your copyright notice in the Description page of Project Settings.
-
-
 #include "Character/SnakePawn.h"
 
-// Sets default values
+#include "Camera/CameraComponent.h"
+#include "Core/FspLiteLog.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "Game/FspLiteGameState.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/SpringArmComponent.h"
+#include "InputAction.h"
+#include "InputActionValue.h"
+#include "InputMappingContext.h"
+#include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/LocalPlayer.h"
+#include "Net/UnrealNetwork.h"
+#include "UObject/ConstructorHelpers.h"
+
 ASnakePawn::ASnakePawn()
 {
- 	// Set this pawn to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
 	PrimaryActorTick.bCanEverTick = true;
+	bReplicates = true;
+	SetReplicateMovement(false);
+	SetNetUpdateFrequency(5.0f);
 
+	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
+	SetRootComponent(SceneRoot);
+
+	HeadMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("HeadMesh"));
+	HeadMesh->SetupAttachment(SceneRoot);
+	HeadMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	HeadMesh->SetRelativeScale3D(FVector(0.8f, 0.6f, 0.4f));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereMesh(
+		TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	if (SphereMesh.Succeeded())
+	{
+		HeadMesh->SetStaticMesh(SphereMesh.Object);
+	}
+
+	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
+	CameraBoom->SetupAttachment(SceneRoot);
+	CameraBoom->TargetArmLength = 1400.0f;
+	CameraBoom->SetRelativeRotation(FRotator(-65.0f, 0.0f, 0.0f));
+	CameraBoom->bDoCollisionTest = false;
+	CameraBoom->bUsePawnControlRotation = false;
+
+	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
+	Camera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
+	Camera->bUsePawnControlRotation = false;
+
+	static ConstructorHelpers::FObjectFinder<UInputMappingContext> MappingContextFinder(
+		TEXT("/Game/Character/Input/IMC_Snake.IMC_Snake"));
+	static ConstructorHelpers::FObjectFinder<UInputAction> MoveActionFinder(
+		TEXT("/Game/Character/Input/IA_Move.IA_Move"));
+	checkf(MappingContextFinder.Succeeded(), TEXT("IMC_Snake is required by ASnakePawn."));
+	checkf(MoveActionFinder.Succeeded(), TEXT("IA_Move is required by ASnakePawn."));
+	DefaultMappingContext = MappingContextFinder.Object;
+	MoveAction = MoveActionFinder.Object;
 }
 
-// Called when the game starts or when spawned
 void ASnakePawn::BeginPlay()
 {
 	Super::BeginPlay();
-	
+
+	PresentationHeight = GetActorLocation().Z;
+	if (HasAuthority())
+	{
+		SimulationState.Location = FSimpleSnakeMovement::QuantizeLocation(GetActorLocation());
+		SimulationState.PreviousLocation = SimulationState.Location;
+		SimulationState.Yaw = FSimpleSnakeMovement::QuantizeYaw(GetActorRotation().Yaw);
+		SimulationState.PreviousYaw = SimulationState.Yaw;
+		if (const AFspLiteGameState* FrameGameState = GetWorld()->GetGameState<AFspLiteGameState>())
+		{
+			SimulationState.Frame = FrameGameState->GetAuthoritativeFrame();
+		}
+	}
+	UpdatePresentationTarget(true);
 }
 
-// Called every frame
-void ASnakePawn::Tick(float DeltaTime)
+void ASnakePawn::Tick(const float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 
+	if (PresentationAlpha >= 1.0f)
+	{
+		return;
+	}
+
+	PresentationAlpha = FMath::Min(
+		1.0f,
+		PresentationAlpha + DeltaTime * FspLiteSimulation::LogicFrameRate);
+	const FVector Location = FMath::Lerp(
+		PresentationStartLocation,
+		PresentationTargetLocation,
+		PresentationAlpha);
+	const float YawDelta = FMath::FindDeltaAngleDegrees(
+		PresentationStartYaw,
+		PresentationTargetYaw);
+	const float Yaw = PresentationStartYaw + YawDelta * PresentationAlpha;
+	SetActorLocationAndRotation(Location, FRotator(0.0f, Yaw, 0.0f));
 }
 
-// Called to bind functionality to input
 void ASnakePawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
 
+	UEnhancedInputComponent* EnhancedInput = Cast<UEnhancedInputComponent>(PlayerInputComponent);
+	if (!EnhancedInput)
+	{
+		UE_LOG(LogFspLite, Error, TEXT("SnakePawn requires an EnhancedInputComponent."));
+		return;
+	}
+
+	EnhancedInput->BindAction(
+		MoveAction,
+		ETriggerEvent::Triggered,
+		this,
+		&ThisClass::HandleTurnInput);
+	EnhancedInput->BindAction(
+		MoveAction,
+		ETriggerEvent::Completed,
+		this,
+		&ThisClass::HandleTurnInputCompleted);
+	ApplyInputMappingContext();
 }
 
+void ASnakePawn::PawnClientRestart()
+{
+	Super::PawnClientRestart();
+	ApplyInputMappingContext();
+}
+
+void ASnakePawn::GetLifetimeReplicatedProps(
+	TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(ASnakePawn, SimulationState);
+}
+
+void ASnakePawn::ApplySimulationFrame(
+	const int64 Frame,
+	const int16 QuantizedTurnInput)
+{
+	if (Frame <= SimulationState.Frame)
+	{
+		return;
+	}
+	if (Frame != SimulationState.Frame + 1)
+	{
+		UE_LOG(
+			LogFspLite,
+			Warning,
+			TEXT("Snake %s cannot execute frame %lld after frame %lld."),
+			*GetName(),
+			Frame,
+			SimulationState.Frame);
+		return;
+	}
+
+	FSimpleSnakeMovement::Step(SimulationState, QuantizedTurnInput);
+	UpdatePresentationTarget(false);
+}
+
+void ASnakePawn::ApplyInputMappingContext()
+{
+	const APlayerController* PlayerController = Cast<APlayerController>(GetController());
+	const ULocalPlayer* LocalPlayer = PlayerController ? PlayerController->GetLocalPlayer() : nullptr;
+	UEnhancedInputLocalPlayerSubsystem* InputSubsystem =
+		LocalPlayer ? LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
+	if (!InputSubsystem || !DefaultMappingContext)
+	{
+		return;
+	}
+
+	InputSubsystem->RemoveMappingContext(DefaultMappingContext);
+	InputSubsystem->AddMappingContext(DefaultMappingContext, 0);
+}
+
+void ASnakePawn::HandleTurnInput(const FInputActionValue& Value)
+{
+	const float TurnInput = FMath::Clamp(Value.Get<float>(), -1.0f, 1.0f);
+	SubmitTurnInput(static_cast<int16>(FMath::RoundToInt(TurnInput * MAX_int16)));
+}
+
+void ASnakePawn::HandleTurnInputCompleted(const FInputActionValue& Value)
+{
+	SubmitTurnInput(0);
+}
+
+void ASnakePawn::SubmitTurnInput(const int16 QuantizedTurnInput)
+{
+	if (!IsLocallyControlled())
+	{
+		return;
+	}
+	if (HasAuthority())
+	{
+		ServerTurnInput = QuantizedTurnInput;
+		return;
+	}
+	ServerSetTurnInput(QuantizedTurnInput);
+}
+
+void ASnakePawn::ServerSetTurnInput_Implementation(const int16 QuantizedTurnInput)
+{
+	ServerTurnInput = QuantizedTurnInput;
+}
+
+void ASnakePawn::OnRep_SimulationState(const FSimpleSnakeSimulationState PreviousState)
+{
+	if (SimulationState.Frame < PreviousState.Frame)
+	{
+		SimulationState = PreviousState;
+		return;
+	}
+	UpdatePresentationTarget(false);
+}
+
+void ASnakePawn::UpdatePresentationTarget(const bool bSnap)
+{
+	const FVector NewTarget = FSimpleSnakeMovement::DequantizeLocation(
+		SimulationState.Location,
+		PresentationHeight);
+	const float NewTargetYaw = FSimpleSnakeMovement::DequantizeYaw(SimulationState.Yaw);
+	if (bSnap)
+	{
+		PresentationStartLocation = NewTarget;
+		PresentationTargetLocation = NewTarget;
+		PresentationStartYaw = NewTargetYaw;
+		PresentationTargetYaw = NewTargetYaw;
+		PresentationAlpha = 1.0f;
+		SetActorLocationAndRotation(NewTarget, FRotator(0.0f, NewTargetYaw, 0.0f));
+		return;
+	}
+
+	PresentationStartLocation = GetActorLocation();
+	PresentationTargetLocation = NewTarget;
+	PresentationStartYaw = GetActorRotation().Yaw;
+	PresentationTargetYaw = NewTargetYaw;
+	PresentationAlpha = 0.0f;
+}
