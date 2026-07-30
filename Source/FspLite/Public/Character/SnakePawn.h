@@ -36,6 +36,7 @@ private:
 	void ApplyInputMappingContext();
 	void HandleTurnInput(const FInputActionValue& Value);
 	void HandleTurnInputCompleted(const FInputActionValue& Value);
+	void HandleLookInput(const FInputActionValue& Value);
 	void SubmitTurnInput(int16 QuantizedTurnInput);
 	void UpdatePresentationTarget(bool bSnap);
 
@@ -62,6 +63,18 @@ private:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Input")
 	TObjectPtr<UInputAction> MoveAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Input")
+	TObjectPtr<UInputAction> LookAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Camera", meta = (ClampMin = "0.01"))
+	float CameraLookSensitivity = 1.0f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Camera", meta = (ClampMin = "-89.0", ClampMax = "89.0"))
+	float MinimumCameraPitch = -80.0f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Camera", meta = (ClampMin = "-89.0", ClampMax = "89.0"))
+	float MaximumCameraPitch = -10.0f;
 
 	UPROPERTY(ReplicatedUsing = OnRep_SimulationState)
 	FSimpleSnakeSimulationState SimulationState;

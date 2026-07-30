@@ -43,6 +43,8 @@ ASnakePawn::ASnakePawn()
 	CameraBoom->SetRelativeRotation(FRotator(-65.0f, 0.0f, 0.0f));
 	CameraBoom->bDoCollisionTest = false;
 	CameraBoom->bUsePawnControlRotation = false;
+	CameraBoom->bEnableCameraLag = true;
+	CameraBoom->CameraLagSpeed = 10.0f;
 
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
@@ -52,10 +54,14 @@ ASnakePawn::ASnakePawn()
 		TEXT("/Game/Character/Input/IMC_Snake.IMC_Snake"));
 	static ConstructorHelpers::FObjectFinder<UInputAction> MoveActionFinder(
 		TEXT("/Game/Character/Input/IA_Move.IA_Move"));
+	static ConstructorHelpers::FObjectFinder<UInputAction> LookActionFinder(
+		TEXT("/Game/Character/Input/IA_Look.IA_Look"));
 	checkf(MappingContextFinder.Succeeded(), TEXT("IMC_Snake is required by ASnakePawn."));
 	checkf(MoveActionFinder.Succeeded(), TEXT("IA_Move is required by ASnakePawn."));
+	checkf(LookActionFinder.Succeeded(), TEXT("IA_Look is required by ASnakePawn."));
 	DefaultMappingContext = MappingContextFinder.Object;
 	MoveAction = MoveActionFinder.Object;
+	LookAction = LookActionFinder.Object;
 }
 
 void ASnakePawn::BeginPlay()
@@ -121,6 +127,11 @@ void ASnakePawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent
 		ETriggerEvent::Completed,
 		this,
 		&ThisClass::HandleTurnInputCompleted);
+	EnhancedInput->BindAction(
+		LookAction,
+		ETriggerEvent::Triggered,
+		this,
+		&ThisClass::HandleLookInput);
 	ApplyInputMappingContext();
 }
 
@@ -185,6 +196,19 @@ void ASnakePawn::HandleTurnInput(const FInputActionValue& Value)
 void ASnakePawn::HandleTurnInputCompleted(const FInputActionValue& Value)
 {
 	SubmitTurnInput(0);
+}
+
+void ASnakePawn::HandleLookInput(const FInputActionValue& Value)
+{
+	const FVector2D LookInput = Value.Get<FVector2D>();
+	FRotator CameraRotation = CameraBoom->GetRelativeRotation();
+	CameraRotation.Yaw += LookInput.X * CameraLookSensitivity;
+	CameraRotation.Pitch = FMath::Clamp(
+		CameraRotation.Pitch + LookInput.Y * CameraLookSensitivity,
+		MinimumCameraPitch,
+		MaximumCameraPitch);
+	CameraRotation.Roll = 0.0f;
+	CameraBoom->SetRelativeRotation(CameraRotation);
 }
 
 void ASnakePawn::SubmitTurnInput(const int16 QuantizedTurnInput)
