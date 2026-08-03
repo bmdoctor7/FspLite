@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Gameplay/SimpleSnakeGameplay.h"
 #include "GameFramework/Pawn.h"
 #include "Movement/SimpleSnakeMovement.h"
 #include "SnakePawn.generated.h"
@@ -11,6 +12,7 @@ class UInputMappingContext;
 class USceneComponent;
 class USpringArmComponent;
 class UStaticMeshComponent;
+class AActor;
 struct FInputActionValue;
 
 UCLASS()
@@ -21,11 +23,15 @@ class FSPLITE_API ASnakePawn : public APawn
 public:
 	ASnakePawn();
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void Tick(float DeltaTime) override;
 	virtual void PawnClientRestart() override; ///玩家 重连 or 重新Possess 时重新应用输入映射
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	
 	void ApplySimulationFrame(int64 Frame, int16 QuantizedTurnInput); //推进一个逻辑帧（逻辑与表现层接口）
+	void AddBodySegments(int32 SegmentCount);
+	FIntPoint GetSimulationLocation() const { return SimulationState.Location; }
+	int32 GetBodySegmentCount() const { return BodySegmentCount; }
 
 protected:
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
@@ -37,6 +43,13 @@ private:
 	void HandleLookInput(const FInputActionValue& Value);
 	void SubmitTurnInput(int16 QuantizedTurnInput);
 	void UpdatePresentationTarget(bool bSnap);
+	void InitializeBody();
+	void EnsureBodySegmentActors();
+	void UpdateBodyPresentationTargets(bool bSnap);
+	int64 GetMaximumTrailHistoryDistance() const;
+
+	UFUNCTION()
+	void OnRep_BodySegmentCount();
 	
 	///组件
 	UPROPERTY(VisibleAnywhere, Category = "Snake|Components")
@@ -63,6 +76,28 @@ private:
 	float MinimumCameraPitch = -80.0f;
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Camera", meta = (ClampMin = "-89.0", ClampMax = "89.0"))
 	float MaximumCameraPitch = -10.0f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Body")
+	TSubclassOf<AActor> BodySegmentClass;
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Body", meta = (ClampMin = "0"))
+	int32 InitialBodySegmentCount = 3;
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Body", meta = (ClampMin = "1"))
+	int32 MaximumBodySegmentCount = 256;
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Body", meta = (ClampMin = "0.0"))
+	float HeadToFirstBodyDistance = 100.0f; //头部和第一节身体间距离
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Body", meta = (ClampMin = "1.0"))
+	float BodySegmentSpacing = 52.0f;	    //身体间隔
+
+	// Existing peers grow deterministically; this initial snapshot repairs late joiners.
+	UPROPERTY(ReplicatedUsing = OnRep_BodySegmentCount)
+	int32 BodySegmentCount = 3;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<AActor>> BodySegmentActors;
+	FSimpleSnakeTrail BodyTrail;
+	TArray<FVector> BodyPresentationStartLocations;
+	TArray<FVector> BodyPresentationTargetLocations;
+	TArray<float> BodyPresentationStartYaws;
+	TArray<float> BodyPresentationTargetYaws;
 
 	//帧同步核心状态（每次变化都RPC更新位置）
 	UPROPERTY(ReplicatedUsing = OnRep_SimulationState)

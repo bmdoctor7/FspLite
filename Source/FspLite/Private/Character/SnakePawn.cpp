@@ -10,6 +10,7 @@
 #include "InputAction.h"
 #include "InputActionValue.h"
 #include "InputMappingContext.h"
+#include "Kismet/GameplayStatics.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/LocalPlayer.h"
@@ -58,17 +59,21 @@ ASnakePawn::ASnakePawn()
 		TEXT("/Game/Character/Input/IA_Move.IA_Move"));
 	static ConstructorHelpers::FObjectFinder<UInputAction> LookActionFinder(
 		TEXT("/Game/Character/Input/IA_Look.IA_Look"));
+	static ConstructorHelpers::FClassFinder<AActor> BodySegmentClassFinder(
+		TEXT("/Game/Character/BP_SnakeBody"));
 	checkf(MappingContextFinder.Succeeded(), TEXT("IMC_Snake is required by ASnakePawn."));
 	checkf(MoveActionFinder.Succeeded(), TEXT("IA_Move is required by ASnakePawn."));
 	checkf(LookActionFinder.Succeeded(), TEXT("IA_Look is required by ASnakePawn."));
 	DefaultMappingContext = MappingContextFinder.Object;
 	MoveAction = MoveActionFinder.Object;
 	LookAction = LookActionFinder.Object;
+	BodySegmentClass = BodySegmentClassFinder.Class;
 }
 void ASnakePawn::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME_CONDITION(ASnakePawn, SimulationState, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(ASnakePawn, BodySegmentCount, COND_InitialOnly);
 }
 void ASnakePawn::BeginPlay()
 {
@@ -78,6 +83,7 @@ void ASnakePawn::BeginPlay()
 	PresentationHeight = GetActorLocation().Z;
 	if (HasAuthority())
 	{
+		BodySegmentCount = InitialBodySegmentCount;
 		SimulationState.Location = FSimpleSnakeMovement::QuantizeLocation(GetActorLocation());
 		SimulationState.PreviousLocation = SimulationState.Location;
 		SimulationState.Yaw = FSimpleSnakeMovement::QuantizeYaw(GetActorRotation().Yaw);
@@ -88,6 +94,20 @@ void ASnakePawn::BeginPlay()
 		}
 	}
 	UpdatePresentationTarget(true);
+	InitializeBody();
+}
+
+void ASnakePawn::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	for (AActor* BodySegment : BodySegmentActors)
+	{
+		if (IsValid(BodySegment))
+		{
+			BodySegment->Destroy();
+		}
+	}
+	BodySegmentActors.Reset();
+	Super::EndPlay(EndPlayReason);
 }
 
 void ASnakePawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -168,6 +188,25 @@ void ASnakePawn::Tick(const float DeltaTime)
 		PresentationTargetYaw);
 	const float Yaw = PresentationStartYaw + YawDelta * PresentationAlpha;
 	SetActorLocationAndRotation(Location, FRotator(0.0f, Yaw, 0.0f));
+
+	for (int32 Index = 0; Index < BodySegmentActors.Num(); ++Index)
+	{
+		AActor* BodySegment = BodySegmentActors[Index];
+		if (!IsValid(BodySegment) || !BodyPresentationTargetLocations.IsValidIndex(Index))
+		{
+			continue;
+		}
+		const FVector BodyLocation = FMath::Lerp(
+			BodyPresentationStartLocations[Index],
+			BodyPresentationTargetLocations[Index],
+			PresentationAlpha);
+		const float BodyYawDelta = FMath::FindDeltaAngleDegrees(
+			BodyPresentationStartYaws[Index],
+			BodyPresentationTargetYaws[Index]);
+		BodySegment->SetActorLocationAndRotation(
+			BodyLocation,
+			FRotator(0.0f, BodyPresentationStartYaws[Index] + BodyYawDelta * PresentationAlpha, 0.0f));
+	}
 }
 
 void ASnakePawn::PawnClientRestart()
@@ -200,7 +239,24 @@ void ASnakePawn::ApplySimulationFrame(const int64 Frame,const int16 QuantizedTur
 
 	///改变当前帧状态和历史帧状态
 	FSimpleSnakeMovement::Step(SimulationState, QuantizedTurnInput);
+	BodyTrail.AddHeadSample(SimulationState.Location);
+	BodyTrail.TrimHistory(GetMaximumTrailHistoryDistance());
 	UpdatePresentationTarget(false);
+	UpdateBodyPresentationTargets(false);
+}
+
+void ASnakePawn::AddBodySegments(const int32 SegmentCount)
+{
+	if (SegmentCount <= 0)
+	{
+		return;
+	}
+	BodySegmentCount = FMath::Clamp(
+		BodySegmentCount + SegmentCount,
+		0,
+		MaximumBodySegmentCount);
+	EnsureBodySegmentActors();
+	UpdateBodyPresentationTargets(false);
 }
 
 void ASnakePawn::SubmitTurnInput(const int16 QuantizedTurnInput)
@@ -251,4 +307,110 @@ void ASnakePawn::UpdatePresentationTarget(const bool bSnap)
 	PresentationStartYaw = GetActorRotation().Yaw;
 	PresentationTargetYaw = NewTargetYaw;
 	PresentationAlpha = 0.0f;
+}
+
+void ASnakePawn::InitializeBody()
+{
+	BodySegmentCount = FMath::Clamp(
+		BodySegmentCount > 0 ? BodySegmentCount : InitialBodySegmentCount,
+		0,
+		MaximumBodySegmentCount);
+	BodyTrail.Reset(
+		SimulationState.Location,
+		SimulationState.Yaw,
+		GetMaximumTrailHistoryDistance());
+	EnsureBodySegmentActors();
+	UpdateBodyPresentationTargets(true);
+}
+
+void ASnakePawn::EnsureBodySegmentActors()
+{
+	if (!BodySegmentClass || !GetWorld())
+	{
+		return;
+	}
+
+	while (BodySegmentActors.Num() < BodySegmentCount)
+	{
+		const FTransform SpawnTransform(GetActorRotation(), GetActorLocation());
+		AActor* BodySegment = GetWorld()->SpawnActorDeferred<AActor>(
+			BodySegmentClass,
+			SpawnTransform,
+			this,
+			nullptr,
+			ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		if (!BodySegment)
+		{
+			break;
+		}
+		BodySegment->SetReplicates(false);
+		BodySegment->SetActorEnableCollision(false);
+		BodySegment->SetActorTickEnabled(false);
+		UGameplayStatics::FinishSpawningActor(BodySegment, SpawnTransform);
+		BodySegment->SetActorEnableCollision(false);
+		BodySegment->SetActorTickEnabled(false);
+		BodySegmentActors.Add(BodySegment);
+	}
+
+	BodyPresentationStartLocations.SetNum(BodySegmentActors.Num());
+	BodyPresentationTargetLocations.SetNum(BodySegmentActors.Num());
+	BodyPresentationStartYaws.SetNum(BodySegmentActors.Num());
+	BodyPresentationTargetYaws.SetNum(BodySegmentActors.Num());
+}
+
+void ASnakePawn::UpdateBodyPresentationTargets(const bool bSnap)
+{
+	for (int32 Index = 0; Index < BodySegmentActors.Num(); ++Index)
+	{
+		AActor* BodySegment = BodySegmentActors[Index];
+		if (!IsValid(BodySegment))
+		{
+			continue;
+		}
+
+		const float DistanceCentimeters = HeadToFirstBodyDistance + Index * BodySegmentSpacing;
+		FIntPoint QuantizedLocation;
+		float TargetYaw = 0.0f;
+		if (!BodyTrail.SampleDistanceBehindHead(
+			FMath::RoundToInt64(DistanceCentimeters * FspLiteSimulation::PositionUnitsPerCentimeter),
+			QuantizedLocation,
+			TargetYaw))
+		{
+			continue;
+		}
+		const FVector TargetLocation = FSimpleSnakeMovement::DequantizeLocation(
+			QuantizedLocation,
+			PresentationHeight);
+		if (bSnap)
+		{
+			BodyPresentationStartLocations[Index] = TargetLocation;
+			BodyPresentationStartYaws[Index] = TargetYaw;
+			BodySegment->SetActorLocationAndRotation(TargetLocation, FRotator(0.0f, TargetYaw, 0.0f));
+		}
+		else
+		{
+			BodyPresentationStartLocations[Index] = BodySegment->GetActorLocation();
+			BodyPresentationStartYaws[Index] = BodySegment->GetActorRotation().Yaw;
+		}
+		BodyPresentationTargetLocations[Index] = TargetLocation;
+		BodyPresentationTargetYaws[Index] = TargetYaw;
+	}
+}
+
+int64 ASnakePawn::GetMaximumTrailHistoryDistance() const
+{
+	const float MaximumDistance = HeadToFirstBodyDistance
+		+ FMath::Max(0, MaximumBodySegmentCount - 1) * BodySegmentSpacing
+		+ BodySegmentSpacing;
+	return FMath::RoundToInt64(MaximumDistance * FspLiteSimulation::PositionUnitsPerCentimeter);
+}
+
+void ASnakePawn::OnRep_BodySegmentCount()
+{
+	BodySegmentCount = FMath::Clamp(BodySegmentCount, 0, MaximumBodySegmentCount);
+	if (HasActorBegunPlay())
+	{
+		EnsureBodySegmentActors();
+		UpdateBodyPresentationTargets(true);
+	}
 }

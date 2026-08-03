@@ -6,6 +6,15 @@
 #include "FspLiteGameState.generated.h"
 
 class AFspPlayerController;
+class AActor;
+
+struct FFspFoodRuntimeState
+{
+	TWeakObjectPtr<AActor> Actor;
+	FName StableName;
+	FIntPoint QuantizedLocation = FIntPoint::ZeroValue;
+	bool bConsumed = false;
+};
 
 UCLASS()
 class FSPLITE_API AFspLiteGameState : public AGameStateBase
@@ -15,6 +24,7 @@ class FSPLITE_API AFspLiteGameState : public AGameStateBase
 public:
 	AFspLiteGameState();
 
+	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
@@ -32,6 +42,24 @@ private:
 	void BroadcastRecentFrames();
 	void RequestMissingFrameHistory(float DeltaSeconds); //客户端连续缺帧超 1 秒时，向服务器请求补帧
 	void GetSortedSnakes(TArray<class ASnakePawn*>& OutSnakes) const;
+	void InitializeFoodRuntime();
+	void ProcessFoodConsumption(const TArray<class ASnakePawn*>& SortedSnakes);
+	void ConsumeFood(FFspFoodRuntimeState& Food);
+
+	UFUNCTION()
+	void OnRep_ConsumedFoodNames();
+
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Food")
+	TSubclassOf<AActor> FoodActorClass;
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Food", meta = (ClampMin = "1.0"))
+	float FoodConsumeRadius = 75.0f;
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Food", meta = (ClampMin = "1"))
+	int32 BodySegmentsPerFood = 3;
+	// Existing peers consume deterministically; this initial snapshot repairs late joiners.
+	UPROPERTY(ReplicatedUsing = OnRep_ConsumedFoodNames)
+	TArray<FName> ConsumedFoodNames;
+	TArray<FFspFoodRuntimeState> FoodRuntimeStates;
+	bool bFoodRuntimeInitialized = false;
 
 	UPROPERTY(Replicated)
 	int64 AuthoritativeServerFrame = 0; //权威当前步进帧

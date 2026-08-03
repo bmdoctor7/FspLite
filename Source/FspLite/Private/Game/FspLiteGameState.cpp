@@ -4,9 +4,11 @@
 #include "Core/FspLiteLog.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerState.h"
+#include "Gameplay/SimpleSnakeGameplay.h"
 #include "Movement/SimpleSnakeMovement.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/FspPlayerController.h"
+#include "UObject/ConstructorHelpers.h"
 
 AFspLiteGameState::AFspLiteGameState()
 {
@@ -14,6 +16,15 @@ AFspLiteGameState::AFspLiteGameState()
 	PrimaryActorTick.TickGroup = TG_PrePhysics; //物理模拟之前 Tick，保证本帧的位置更新能被物理/碰撞看到
 	bReplicates = true;
 	SetNetUpdateFrequency(10.0f);
+	static ConstructorHelpers::FClassFinder<AActor> FoodClassFinder(
+		TEXT("/Game/Character/BP_Food"));
+	FoodActorClass = FoodClassFinder.Class;
+}
+
+void AFspLiteGameState::BeginPlay()
+{
+	Super::BeginPlay();
+	InitializeFoodRuntime();
 }
 
 void AFspLiteGameState::Tick(const float DeltaSeconds)
@@ -34,6 +45,7 @@ void AFspLiteGameState::GetLifetimeReplicatedProps(
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AFspLiteGameState, AuthoritativeServerFrame);
+	DOREPLIFETIME_CONDITION(AFspLiteGameState, ConsumedFoodNames, COND_InitialOnly);
 }
 
 int64 AFspLiteGameState::GetAuthoritativeFrame() const 
@@ -233,6 +245,9 @@ void AFspLiteGameState::ExecuteLogicFrame(
 			Input.Snake->ApplySimulationFrame(LogicFrame, Input.QuantizedTurnInput);
 		}
 	}
+	TArray<ASnakePawn*> SortedSnakes;
+	GetSortedSnakes(SortedSnakes);
+	ProcessFoodConsumption(SortedSnakes);
 	LastExecutedLogicFrame = LogicFrame;
 }
 
@@ -289,4 +304,98 @@ void AFspLiteGameState::GetSortedSnakes(TArray<ASnakePawn*>& OutSnakes) const
 		const int32 RightId = RightPlayerState ? RightPlayerState->GetPlayerId() : Right.GetUniqueID();
 		return LeftId < RightId;
 	});
+}
+
+void AFspLiteGameState::InitializeFoodRuntime()
+{
+	if (bFoodRuntimeInitialized || !FoodActorClass || !GetWorld())
+	{
+		return;
+	}
+
+	FoodRuntimeStates.Reset();
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		AActor* FoodActor = *It;
+		if (!FoodActor->IsA(FoodActorClass))
+		{
+			continue;
+		}
+		FFspFoodRuntimeState& Food = FoodRuntimeStates.AddDefaulted_GetRef();
+		Food.Actor = FoodActor;
+		Food.StableName = FoodActor->GetFName();
+		Food.QuantizedLocation = FSimpleSnakeMovement::QuantizeLocation(FoodActor->GetActorLocation());
+		Food.bConsumed = ConsumedFoodNames.Contains(Food.StableName);
+		FoodActor->SetActorTickEnabled(false);
+		FoodActor->SetActorEnableCollision(false);
+		FoodActor->SetActorHiddenInGame(Food.bConsumed);
+	}
+	FoodRuntimeStates.Sort([](const FFspFoodRuntimeState& Left, const FFspFoodRuntimeState& Right)
+	{
+		return Left.StableName.LexicalLess(Right.StableName);
+	});
+	bFoodRuntimeInitialized = true;
+}
+
+void AFspLiteGameState::ProcessFoodConsumption(const TArray<ASnakePawn*>& SortedSnakes)
+{
+	InitializeFoodRuntime();
+	if (SortedSnakes.IsEmpty())
+	{
+		return;
+	}
+
+	TArray<FIntPoint> HeadLocations;
+	HeadLocations.Reserve(SortedSnakes.Num());
+	for (const ASnakePawn* Snake : SortedSnakes)
+	{
+		HeadLocations.Add(Snake->GetSimulationLocation());
+	}
+	const int64 QuantizedRadius = FMath::RoundToInt64(
+		FoodConsumeRadius * FspLiteSimulation::PositionUnitsPerCentimeter);
+
+	for (FFspFoodRuntimeState& Food : FoodRuntimeStates)
+	{
+		if (Food.bConsumed || !Food.Actor.IsValid())
+		{
+			continue;
+		}
+		const int32 ConsumerIndex = FSimpleSnakeFoodRules::FindFirstConsumer(
+			HeadLocations,
+			Food.QuantizedLocation,
+			QuantizedRadius);
+		if (ConsumerIndex != INDEX_NONE)
+		{
+			SortedSnakes[ConsumerIndex]->AddBodySegments(BodySegmentsPerFood);
+			ConsumeFood(Food);
+		}
+	}
+}
+
+void AFspLiteGameState::ConsumeFood(FFspFoodRuntimeState& Food)
+{
+	Food.bConsumed = true;
+	ConsumedFoodNames.AddUnique(Food.StableName);
+	if (AActor* FoodActor = Food.Actor.Get())
+	{
+		FoodActor->SetActorEnableCollision(false);
+		FoodActor->SetActorHiddenInGame(true);
+	}
+}
+
+void AFspLiteGameState::OnRep_ConsumedFoodNames()
+{
+	if (!HasActorBegunPlay())
+	{
+		return;
+	}
+	InitializeFoodRuntime();
+	for (FFspFoodRuntimeState& Food : FoodRuntimeStates)
+	{
+		Food.bConsumed = ConsumedFoodNames.Contains(Food.StableName);
+		if (AActor* FoodActor = Food.Actor.Get())
+		{
+			FoodActor->SetActorHiddenInGame(Food.bConsumed);
+		}
+	}
 }
