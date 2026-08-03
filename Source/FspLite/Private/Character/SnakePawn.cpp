@@ -13,6 +13,7 @@
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/FspPlayerController.h"
 #include "UObject/ConstructorHelpers.h"
@@ -21,7 +22,7 @@ ASnakePawn::ASnakePawn()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	bReplicates = true;
-	SetReplicateMovement(false);
+	AActor::SetReplicateMovement(false);
 	SetNetUpdateFrequency(5.0f);
 
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
@@ -64,11 +65,16 @@ ASnakePawn::ASnakePawn()
 	MoveAction = MoveActionFinder.Object;
 	LookAction = LookActionFinder.Object;
 }
-
+void ASnakePawn::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(ASnakePawn, SimulationState, COND_InitialOnly);
+}
 void ASnakePawn::BeginPlay()
 {
 	Super::BeginPlay();
 
+	/// 初始化量化状态 + 首次表现层对齐
 	PresentationHeight = GetActorLocation().Z;
 	if (HasAuthority())
 	{
@@ -78,35 +84,10 @@ void ASnakePawn::BeginPlay()
 		SimulationState.PreviousYaw = SimulationState.Yaw;
 		if (const AFspLiteGameState* FrameGameState = GetWorld()->GetGameState<AFspLiteGameState>())
 		{
-			SimulationState.Frame = FrameGameState->GetAuthoritativeFrame();
+			SimulationState.Frame = FrameGameState->GetAuthoritativeFrame(); //和 GameState 的帧号对齐
 		}
 	}
 	UpdatePresentationTarget(true);
-}
-
-void ASnakePawn::Tick(const float DeltaTime)
-{
-	Super::Tick(DeltaTime);
-
-	if (PresentationAlpha >= 1.0f)
-	{
-		return;
-	}
-
-	PresentationAlpha = FMath::Min(
-		1.0f,
-		PresentationAlpha + DeltaTime * (HasAuthority()
-			? FspLiteSimulation::ServerFrameRate
-			: FspLiteSimulation::LogicFrameRate));
-	const FVector Location = FMath::Lerp(
-		PresentationStartLocation,
-		PresentationTargetLocation,
-		PresentationAlpha);
-	const float YawDelta = FMath::FindDeltaAngleDegrees(
-		PresentationStartYaw,
-		PresentationTargetYaw);
-	const float Yaw = PresentationStartYaw + YawDelta * PresentationAlpha;
-	SetActorLocationAndRotation(Location, FRotator(0.0f, Yaw, 0.0f));
 }
 
 void ASnakePawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -120,22 +101,73 @@ void ASnakePawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent
 		return;
 	}
 
-	EnhancedInput->BindAction(
-		MoveAction,
-		ETriggerEvent::Triggered,
-		this,
-		&ThisClass::HandleTurnInput);
-	EnhancedInput->BindAction(
-		MoveAction,
-		ETriggerEvent::Completed,
-		this,
-		&ThisClass::HandleTurnInputCompleted);
-	EnhancedInput->BindAction(
-		LookAction,
-		ETriggerEvent::Triggered,
-		this,
-		&ThisClass::HandleLookInput);
+	EnhancedInput->BindAction(MoveAction,ETriggerEvent::Triggered,this,&ThisClass::HandleTurnInput);
+	EnhancedInput->BindAction(MoveAction,ETriggerEvent::Completed,this,&ThisClass::HandleTurnInputCompleted);
+	EnhancedInput->BindAction(LookAction,ETriggerEvent::Triggered,this,&ThisClass::HandleLookInput);
 	ApplyInputMappingContext();
+}
+void ASnakePawn::ApplyInputMappingContext()
+{
+	const APlayerController* PlayerController = Cast<APlayerController>(GetController());
+	const ULocalPlayer* LocalPlayer = PlayerController ? PlayerController->GetLocalPlayer() : nullptr;
+	UEnhancedInputLocalPlayerSubsystem* InputSubsystem = LocalPlayer ? LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
+	if (!InputSubsystem || !DefaultMappingContext)
+	{
+		return;
+	}
+
+	InputSubsystem->RemoveMappingContext(DefaultMappingContext);
+	InputSubsystem->AddMappingContext(DefaultMappingContext, 0);
+}
+void ASnakePawn::HandleTurnInput(const FInputActionValue& Value)
+{
+	const float TurnInput = FMath::Clamp(Value.Get<float>(), -1.0f, 1.0f);
+	SubmitTurnInput(static_cast<int16>(FMath::RoundToInt(TurnInput * MAX_int16)));
+}
+void ASnakePawn::HandleTurnInputCompleted(const FInputActionValue& Value)
+{
+	SubmitTurnInput(0);
+}
+void ASnakePawn::HandleLookInput(const FInputActionValue& Value)
+{
+	const FVector2D LookInput = Value.Get<FVector2D>();
+	FRotator CameraRotation = CameraBoom->GetRelativeRotation();
+	CameraRotation.Yaw += LookInput.X * CameraLookSensitivity;
+	CameraRotation.Pitch = FMath::Clamp(
+		CameraRotation.Pitch + LookInput.Y * CameraLookSensitivity,
+		MinimumCameraPitch,
+		MaximumCameraPitch);
+	CameraRotation.Roll = 0.0f;
+	CameraBoom->SetRelativeRotation(CameraRotation);
+}
+
+void ASnakePawn::Tick(const float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+
+	///插值完成则跳过
+	if (PresentationAlpha >= 1.0f)
+	{
+		return;
+	}
+
+	///推进插值进度
+	PresentationAlpha = FMath::Min(
+		1.0f,
+		PresentationAlpha + DeltaTime * (HasAuthority()
+			? FspLiteSimulation::ServerFrameRate
+			: FspLiteSimulation::LogicFrameRate));
+	
+	///位置和朝向插值，平滑渲染
+	const FVector Location = FMath::Lerp(
+		PresentationStartLocation,
+		PresentationTargetLocation,
+		PresentationAlpha);
+	const float YawDelta = FMath::FindDeltaAngleDegrees(
+		PresentationStartYaw,
+		PresentationTargetYaw);
+	const float Yaw = PresentationStartYaw + YawDelta * PresentationAlpha;
+	SetActorLocationAndRotation(Location, FRotator(0.0f, Yaw, 0.0f));
 }
 
 void ASnakePawn::PawnClientRestart()
@@ -144,21 +176,16 @@ void ASnakePawn::PawnClientRestart()
 	ApplyInputMappingContext();
 }
 
-void ASnakePawn::GetLifetimeReplicatedProps(
-	TArray<FLifetimeProperty>& OutLifetimeProps) const
-{
-	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-	DOREPLIFETIME_CONDITION(ASnakePawn, SimulationState, COND_InitialOnly);
-}
 
-void ASnakePawn::ApplySimulationFrame(
-	const int64 Frame,
-	const int16 QuantizedTurnInput)
+
+void ASnakePawn::ApplySimulationFrame(const int64 Frame,const int16 QuantizedTurnInput)
 {
+	///执行过的帧丢弃
 	if (Frame <= SimulationState.Frame)
 	{
 		return;
 	}
+	///发生跳帧 log警告
 	if (Frame != SimulationState.Frame + 1)
 	{
 		UE_LOG(
@@ -171,47 +198,9 @@ void ASnakePawn::ApplySimulationFrame(
 		return;
 	}
 
+	///改变当前帧状态和历史帧状态
 	FSimpleSnakeMovement::Step(SimulationState, QuantizedTurnInput);
 	UpdatePresentationTarget(false);
-}
-
-void ASnakePawn::ApplyInputMappingContext()
-{
-	const APlayerController* PlayerController = Cast<APlayerController>(GetController());
-	const ULocalPlayer* LocalPlayer = PlayerController ? PlayerController->GetLocalPlayer() : nullptr;
-	UEnhancedInputLocalPlayerSubsystem* InputSubsystem =
-		LocalPlayer ? LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
-	if (!InputSubsystem || !DefaultMappingContext)
-	{
-		return;
-	}
-
-	InputSubsystem->RemoveMappingContext(DefaultMappingContext);
-	InputSubsystem->AddMappingContext(DefaultMappingContext, 0);
-}
-
-void ASnakePawn::HandleTurnInput(const FInputActionValue& Value)
-{
-	const float TurnInput = FMath::Clamp(Value.Get<float>(), -1.0f, 1.0f);
-	SubmitTurnInput(static_cast<int16>(FMath::RoundToInt(TurnInput * MAX_int16)));
-}
-
-void ASnakePawn::HandleTurnInputCompleted(const FInputActionValue& Value)
-{
-	SubmitTurnInput(0);
-}
-
-void ASnakePawn::HandleLookInput(const FInputActionValue& Value)
-{
-	const FVector2D LookInput = Value.Get<FVector2D>();
-	FRotator CameraRotation = CameraBoom->GetRelativeRotation();
-	CameraRotation.Yaw += LookInput.X * CameraLookSensitivity;
-	CameraRotation.Pitch = FMath::Clamp(
-		CameraRotation.Pitch + LookInput.Y * CameraLookSensitivity,
-		MinimumCameraPitch,
-		MaximumCameraPitch);
-	CameraRotation.Roll = 0.0f;
-	CameraBoom->SetRelativeRotation(CameraRotation);
 }
 
 void ASnakePawn::SubmitTurnInput(const int16 QuantizedTurnInput)
@@ -226,7 +215,7 @@ void ASnakePawn::SubmitTurnInput(const int16 QuantizedTurnInput)
 	}
 }
 
-void ASnakePawn::OnRep_SimulationState(const FSimpleSnakeSimulationState PreviousState)
+void ASnakePawn::OnRep_SimulationState(const FSimpleSnakeSimulationState& PreviousState)
 {
 	if (SimulationState.Frame < PreviousState.Frame)
 	{
@@ -238,10 +227,14 @@ void ASnakePawn::OnRep_SimulationState(const FSimpleSnakeSimulationState Previou
 
 void ASnakePawn::UpdatePresentationTarget(const bool bSnap)
 {
+	//把量化整数位置转回厘米单位的世界坐标
 	const FVector NewTarget = FSimpleSnakeMovement::DequantizeLocation(
 		SimulationState.Location,
 		PresentationHeight);
+	//量化朝向转回浮点度数
 	const float NewTargetYaw = FSimpleSnakeMovement::DequantizeYaw(SimulationState.Yaw);
+	
+	///瞬移到目标位置，不做插值
 	if (bSnap)
 	{
 		PresentationStartLocation = NewTarget;

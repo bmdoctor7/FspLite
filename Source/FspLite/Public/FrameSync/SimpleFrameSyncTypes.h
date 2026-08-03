@@ -1,11 +1,13 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "UObject/ObjectPtr.h"
 #include "SimpleFrameSyncTypes.generated.h"
 
 class ASnakePawn;
 
-USTRUCT()
+//逻辑输入（输入对应的服务器帧、输入序列）
+USTRUCT() 
 struct FSPLITE_API FFspVKey
 {
 	GENERATED_BODY()
@@ -17,7 +19,8 @@ struct FSPLITE_API FFspVKey
 	int16 QuantizedTurnInput = 0;
 };
 
-USTRUCT()
+//输入包（多个逻辑输入）
+USTRUCT() 
 struct FSPLITE_API FFspInputPacket
 {
 	GENERATED_BODY()
@@ -26,8 +29,9 @@ struct FSPLITE_API FFspInputPacket
 	TArray<FFspVKey> VKeys;
 };
 
-USTRUCT()
-struct FSPLITE_API FFspPlayerFrameInput
+//玩家帧输入（玩家指针、输入序列）
+USTRUCT() 
+struct FSPLITE_API FFspPlayerFrameInput 
 {
 	GENERATED_BODY()
 
@@ -38,7 +42,8 @@ struct FSPLITE_API FFspPlayerFrameInput
 	int16 QuantizedTurnInput = 0;
 };
 
-USTRUCT()
+//服务器帧（所有玩家帧输入、帧号）
+USTRUCT() 
 struct FSPLITE_API FFspServerFrame
 {
 	GENERATED_BODY()
@@ -50,7 +55,8 @@ struct FSPLITE_API FFspServerFrame
 	TArray<FFspPlayerFrameInput> Inputs;
 };
 
-USTRUCT()
+//服务器帧包（多个服务器帧、最大帧号）
+USTRUCT() 
 struct FSPLITE_API FFspFrameBatch
 {
 	GENERATED_BODY()

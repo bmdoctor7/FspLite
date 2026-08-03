@@ -3,21 +3,18 @@
 #include "Character/SnakePawn.h"
 #include "Movement/SimpleSnakeMovement.h"
 
-int32 FFspServerFrameBuffer::SubmitInputPacket(
-	ASnakePawn& Snake,
-	const FFspInputPacket& Packet,
-	const int64 CurrentServerFrame)
+int32 FFspServerFrameBuffer::SubmitInputPacket(ASnakePawn& Snake,const FFspInputPacket& Packet,const int64 CurrentServerFrame)
 {
 	int32 AcceptedCount = 0;
-	const int64 LastAcceptedFrame =
-		CurrentServerFrame + FspLiteSimulation::MaxInputLeadServerFrames;
-	const TWeakObjectPtr<ASnakePawn> SnakeKey(&Snake);
+	const int64 LastAcceptedFrame = CurrentServerFrame + FspLiteSimulation::MaxInputLeadServerFrames; //限定客户端可以"提前"多少帧发输入
+	const TWeakObjectPtr<ASnakePawn> SnakeKey(&Snake); //防止玩家中途退出或actor被销毁
+	
 	for (const FFspVKey& VKey : Packet.VKeys)
 	{
 		if (VKey.TargetServerFrame <= CurrentServerFrame
 			|| VKey.TargetServerFrame > LastAcceptedFrame)
 		{
-			continue;
+			continue; //过期帧 or 超前太多的帧 → 丢弃
 		}
 
 		PendingInputsByFrame.FindOrAdd(VKey.TargetServerFrame).Add(
@@ -38,8 +35,7 @@ FFspServerFrame FFspServerFrameBuffer::FinalizeFrame(
 	Result.Inputs.Reserve(Snakes.Num());
 	OutMissingInputCount = 0;
 
-	const TMap<TWeakObjectPtr<ASnakePawn>, int16>* FrameInputs =
-		PendingInputsByFrame.Find(ServerFrame);
+	const TMap<TWeakObjectPtr<ASnakePawn>, int16>* FrameInputs = PendingInputsByFrame.Find(ServerFrame); 
 	for (ASnakePawn* Snake : Snakes)
 	{
 		if (!Snake)
@@ -57,7 +53,7 @@ FFspServerFrame FFspServerFrameBuffer::FinalizeFrame(
 			}
 			else
 			{
-				// A missing VKey reuses the last confirmed input so one delayed player cannot stall the room.
+				//缺输入不卡帧
 				Input = LastInputBySnake.FindRef(SnakeKey);
 				++OutMissingInputCount;
 			}

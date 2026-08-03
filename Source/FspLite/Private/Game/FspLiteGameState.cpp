@@ -11,7 +11,7 @@
 AFspLiteGameState::AFspLiteGameState()
 {
 	PrimaryActorTick.bCanEverTick = true;
-	PrimaryActorTick.TickGroup = TG_PrePhysics;
+	PrimaryActorTick.TickGroup = TG_PrePhysics; //物理模拟之前 Tick，保证本帧的位置更新能被物理/碰撞看到
 	bReplicates = true;
 	SetNetUpdateFrequency(10.0f);
 }
@@ -36,27 +36,25 @@ void AFspLiteGameState::GetLifetimeReplicatedProps(
 	DOREPLIFETIME(AFspLiteGameState, AuthoritativeServerFrame);
 }
 
-int64 AFspLiteGameState::GetAuthoritativeFrame() const
+int64 AFspLiteGameState::GetAuthoritativeFrame() const 
 {
-	return AuthoritativeServerFrame * FspLiteSimulation::ClientFrameRateMultiple;
+	return AuthoritativeServerFrame * FspLiteSimulation::ClientFrameRateMultiple; 
 }
 
 int64 AFspLiteGameState::GetInputReferenceServerFrame() const
 {
 	return HasAuthority()
-		? AuthoritativeServerFrame
-		: FMath::Max(
+		? AuthoritativeServerFrame //服务器参考帧 = 服务器自己刚步进到的帧号
+		: FMath::Max( //客户端参考帧 = 服务器最新广播给我的帧号（客户端已知的服务器进度）
 			AuthoritativeServerFrame,
 			ClientFrameBuffer.GetLatestReceivedServerFrame());
 }
 
-void AFspLiteGameState::SubmitInputPacket(
-	AFspPlayerController& Controller,
-	const FFspInputPacket& Packet)
+void AFspLiteGameState::SubmitInputPacket(AFspPlayerController& Controller,const FFspInputPacket& Packet)
 {
 	if (!HasAuthority())
 	{
-		return;
+		return; //只有服务器可以处理输入包
 	}
 	ASnakePawn* Snake = Controller.GetPawn<ASnakePawn>();
 	if (Snake)
@@ -72,9 +70,9 @@ void AFspLiteGameState::ReceiveFrameBatch(const FFspFrameBatch& Batch)
 		return;
 	}
 
-	const bool bWasInitialized = ClientFrameBuffer.IsInitialized();
+	const bool bWasInitialized = ClientFrameBuffer.IsInitialized(); //入队前客户端帧缓冲器是否已初始化
 	ClientFrameBuffer.QueueFrameBatch(Batch);
-	if (!bWasInitialized && ClientFrameBuffer.IsInitialized())
+	if (!bWasInitialized && ClientFrameBuffer.IsInitialized()) //首帧初始化对齐
 	{
 		LastExecutedLogicFrame =
 			(ClientFrameBuffer.GetNextServerFrame() - 1)
@@ -100,11 +98,13 @@ FFspFrameBatch AFspLiteGameState::BuildFrameHistory(
 
 void AFspLiteGameState::TickServer(const float DeltaSeconds)
 {
-	const double ServerStep = 1.0 / FspLiteSimulation::ServerFrameRate;
+	constexpr double ServerStep = 1.0 / FspLiteSimulation::ServerFrameRate;
 	ServerAccumulator = FMath::Min(
 		ServerAccumulator + static_cast<double>(DeltaSeconds),
-		ServerStep * FspLiteSimulation::MaxFramesPerTick);
+		ServerStep * FspLiteSimulation::MaxFramesPerTick); //防止卡顿后一次性补太多帧导致服务器卡死
+	
 	int32 AdvancedFrames = 0;
+	//按帧率步进，最多步进 `MaxFramesPerTick(8)` 帧
 	while (ServerAccumulator >= ServerStep
 		&& AdvancedFrames < FspLiteSimulation::MaxFramesPerTick)
 	{
@@ -113,12 +113,12 @@ void AFspLiteGameState::TickServer(const float DeltaSeconds)
 		++AdvancedFrames;
 	}
 }
-
 void AFspLiteGameState::AdvanceServerFrame()
 {
 	TArray<ASnakePawn*> Snakes;
-	GetSortedSnakes(Snakes);
+	GetSortedSnakes(Snakes); //遍历场景所有 SnakePawn，按 PlayerId 排序
 
+	//定帧 + 取输入
 	int32 MissingInputCount = 0;
 	const FFspServerFrame Frame = ServerInputBuffer.FinalizeFrame(
 		++AuthoritativeServerFrame,
@@ -126,9 +126,9 @@ void AFspLiteGameState::AdvanceServerFrame()
 		MissingInputCount);
 	TotalMissingInputCount += MissingInputCount;
 
-	const int64 FirstLogicFrame =
-		FspLiteSimulation::GetFirstLogicFrame(Frame.ServerFrame);
-	// The second logic step is the diagram's inserted empty frame: it reuses the same VKey state.
+	//执行逻辑帧
+	const int64 FirstLogicFrame = FspLiteSimulation::GetFirstLogicFrame(Frame.ServerFrame);
+	// 插空帧（第二个逻辑帧复用第一帧的输入状态）
 	for (int32 SubFrame = 0;
 		SubFrame < FspLiteSimulation::ClientFrameRateMultiple;
 		++SubFrame)
@@ -136,15 +136,20 @@ void AFspLiteGameState::AdvanceServerFrame()
 		ExecuteLogicFrame(FirstLogicFrame + SubFrame, Frame.Inputs);
 	}
 
+	//缓存帧历史
 	ServerFrameHistory.Add(Frame);
-	if (ServerFrameHistory.Num() > FspLiteSimulation::MaxServerFrameHistory)
+	if (ServerFrameHistory.Num() > FspLiteSimulation::MaxServerFrameHistory) //只缓存一定数量
 	{
 		ServerFrameHistory.RemoveAt(
 			0,
 			ServerFrameHistory.Num() - FspLiteSimulation::MaxServerFrameHistory,
 			EAllowShrinking::No);
 	}
+	
+	//广播冗余帧
 	BroadcastRecentFrames();
+	
+	//每秒输出服务器日志
 	if (AuthoritativeServerFrame % FspLiteSimulation::ServerFrameRate == 0)
 	{
 		UE_LOG(
@@ -160,11 +165,13 @@ void AFspLiteGameState::AdvanceServerFrame()
 
 void AFspLiteGameState::TickClient(const float DeltaSeconds)
 {
+	//还没收到任何帧批次时不回放
 	if (!ClientFrameBuffer.IsInitialized())
 	{
 		return;
 	}
 
+	///追帧加速（队列积压帧数 >4时以 1.25 倍速回放追帧）
 	const double LogicStep = 1.0 / FspLiteSimulation::LogicFrameRate;
 	const bool bShouldCatchUp = ClientFrameBuffer.Num() > 4;
 	const double PlaybackRate = bShouldCatchUp ? 1.25 : 1.0;
@@ -189,9 +196,7 @@ void AFspLiteGameState::TickClient(const float DeltaSeconds)
 			MissingFrameSeconds = 0.0;
 		}
 
-		const int64 LogicFrame =
-			FspLiteSimulation::GetFirstLogicFrame(ActiveClientFrame.ServerFrame)
-			+ ActiveClientSubFrame;
+		const int64 LogicFrame = FspLiteSimulation::GetFirstLogicFrame(ActiveClientFrame.ServerFrame) + ActiveClientSubFrame;
 		ExecuteLogicFrame(LogicFrame, ActiveClientFrame.Inputs);
 		if (LogicFrame % FspLiteSimulation::LogicFrameRate == 0)
 		{
@@ -220,6 +225,7 @@ void AFspLiteGameState::ExecuteLogicFrame(
 	const int64 LogicFrame,
 	const TArray<FFspPlayerFrameInput>& Inputs)
 {
+	//客户端中每个player根据对应帧输入模拟
 	for (const FFspPlayerFrameInput& Input : Inputs)
 	{
 		if (Input.Snake)
@@ -234,9 +240,10 @@ void AFspLiteGameState::BroadcastRecentFrames()
 {
 	FFspFrameBatch Batch;
 	Batch.LatestServerFrame = AuthoritativeServerFrame;
-	const int32 FirstHistoryIndex = FMath::Max(
+	const int32 FirstHistoryIndex = FMath::Max( //最近8帧的起始序号
 		0,
 		ServerFrameHistory.Num() - FspLiteSimulation::FrameBroadcastRedundancy);
+	
 	for (int32 Index = FirstHistoryIndex; Index < ServerFrameHistory.Num(); ++Index)
 	{
 		Batch.Frames.Add(ServerFrameHistory[Index]);

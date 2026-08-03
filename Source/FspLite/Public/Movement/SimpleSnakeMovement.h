@@ -7,16 +7,16 @@ namespace FspLiteSimulation
 {
 	inline constexpr int32 LogicFrameRate = 60;
 	inline constexpr int32 ServerFrameRate = 30;
-	inline constexpr int32 ClientFrameRateMultiple = LogicFrameRate / ServerFrameRate;
+	inline constexpr int32 ClientFrameRateMultiple = LogicFrameRate / ServerFrameRate; //插帧倍率
 	inline constexpr int32 PositionUnitsPerCentimeter = 100;
 	inline constexpr int32 YawUnitsPerDegree = 1000;
 	inline constexpr int32 MoveSpeed = 400 * PositionUnitsPerCentimeter;
 	inline constexpr int32 TurnRate = 120 * YawUnitsPerDegree;
-	inline constexpr int32 FrameBroadcastRedundancy = 8;
-	inline constexpr int32 InputRedundancy = 3;
+	inline constexpr int32 FrameBroadcastRedundancy = 8;  // 每个帧批次广播最近 8 帧
+	inline constexpr int32 InputRedundancy = 3;			  // 客户端冗余输入帧数
 	inline constexpr int32 InputDelayServerFrames = 2;
-	inline constexpr int32 MaxInputLeadServerFrames = 60;
-	inline constexpr int32 MaxServerFrameHistory = 120;
+	inline constexpr int32 MaxInputLeadServerFrames = 60; // 客户端最多超前 60 帧发输入
+	inline constexpr int32 MaxServerFrameHistory = 120;   // 服务器最多缓存 120 帧历史
 	inline constexpr int32 MaxFramesPerTick = 8;
 
 	static_assert(LogicFrameRate % ServerFrameRate == 0);
@@ -27,6 +27,7 @@ namespace FspLiteSimulation
 	}
 }
 
+//玩家的模拟状态（帧号、位置朝向、上一帧位置朝向、）
 USTRUCT()
 struct FSPLITE_API FSimpleSnakeSimulationState
 {

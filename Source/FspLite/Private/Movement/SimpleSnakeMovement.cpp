@@ -31,20 +31,18 @@ int32 AddChecked(const int32 Value, const int64 Delta)
 }
 }
 
-void FSimpleSnakeMovement::Step(
-	FSimpleSnakeSimulationState& State,
-	const int16 QuantizedTurnInput)
+void FSimpleSnakeMovement::Step(FSimpleSnakeSimulationState& State,const int16 QuantizedTurnInput)
 {
 	State.PreviousLocation = State.Location;
 	State.PreviousYaw = State.Yaw;
 	++State.Frame;
 
-	const int64 TurnDenominator =
-		static_cast<int64>(MAX_int16) * FspLiteSimulation::LogicFrameRate;
-	const int64 TurnNumerator =
-		static_cast<int64>(QuantizedTurnInput) * FspLiteSimulation::TurnRate;
+	/// 计算转向增量并更新Yaw
+	const int64 TurnDenominator = static_cast<int64>(MAX_int16) * FspLiteSimulation::LogicFrameRate;
+	const int64 TurnNumerator = static_cast<int64>(QuantizedTurnInput) * FspLiteSimulation::TurnRate;
 	State.Yaw = NormalizeYaw(State.Yaw + DivideRoundNearest(TurnNumerator, TurnDenominator));
 
+	///根据 Yaw 计算移动方向
 	const int64 MoveDistance = DivideRoundNearest(
 		FspLiteSimulation::MoveSpeed,
 		FspLiteSimulation::LogicFrameRate);
