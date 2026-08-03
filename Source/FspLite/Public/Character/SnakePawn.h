@@ -31,6 +31,7 @@ public:
 	void ApplySimulationFrame(int64 Frame, int16 QuantizedTurnInput); //推进一个逻辑帧（逻辑与表现层接口）
 	void AddBodySegments(int32 SegmentCount);
 	FIntPoint GetSimulationLocation() const { return SimulationState.Location; }
+	int64 GetSimulationFrame() const { return SimulationState.Frame; }
 	int32 GetBodySegmentCount() const { return BodySegmentCount; }
 
 protected:

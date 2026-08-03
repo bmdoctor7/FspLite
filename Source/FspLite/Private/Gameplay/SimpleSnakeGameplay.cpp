@@ -4,6 +4,16 @@
 
 namespace
 {
+int64 DivideRoundNearest(const int64 Numerator, const int64 Denominator)
+{
+	check(Denominator > 0);
+	if (Numerator >= 0)
+	{
+		return (Numerator + Denominator / 2) / Denominator;
+	}
+	return -((-Numerator + Denominator / 2) / Denominator);
+}
+
 int64 GetSegmentLength(const FIntPoint& Start, const FIntPoint& End)
 {
 	const int64 DeltaX = static_cast<int64>(End.X) - Start.X;
@@ -16,6 +26,19 @@ int32 InterpolateCoordinate(const int32 Start, const int32 End, const int64 Nume
 	check(Denominator > 0);
 	const double Alpha = static_cast<double>(Numerator) / Denominator;
 	return FMath::RoundToInt(FMath::Lerp(static_cast<double>(Start), static_cast<double>(End), Alpha));
+}
+
+uint32 MixSpawnSeed(const uint32 Seed, const int32 SpawnSequence, const int32 Attempt)
+{
+	uint32 Value = Seed
+		^ (static_cast<uint32>(SpawnSequence) * 0x9e3779b9u)
+		^ (static_cast<uint32>(Attempt + 1) * 0x85ebca6bu);
+	Value ^= Value >> 16;
+	Value *= 0x7feb352du;
+	Value ^= Value >> 15;
+	Value *= 0x846ca68bu;
+	Value ^= Value >> 16;
+	return Value;
 }
 }
 
@@ -132,4 +155,58 @@ int32 FSimpleSnakeFoodRules::FindFirstConsumer(
 		}
 	}
 	return INDEX_NONE;
+}
+
+int64 FSimpleSnakeFoodRules::GetSpawnIntervalFrames(
+	const float IntervalSeconds,
+	const int32 LogicFrameRate)
+{
+	return FMath::Max<int64>(1, FMath::RoundToInt64(IntervalSeconds * LogicFrameRate));
+}
+
+bool FSimpleSnakeFoodRules::SampleSpawnLocation(
+	const uint32 RandomSeed,
+	const int32 SpawnSequence,
+	const int32 Attempt,
+	const TArray<FQuantizedFoodSpawnRegion>& SortedRegions,
+	FIntPoint& OutLocation,
+	int32& OutRegionIndex)
+{
+	if (SortedRegions.IsEmpty())
+	{
+		return false;
+	}
+
+	FRandomStream RandomStream(static_cast<int32>(MixSpawnSeed(RandomSeed, SpawnSequence, Attempt)));
+	OutRegionIndex = RandomStream.RandRange(0, SortedRegions.Num() - 1);
+	const FQuantizedFoodSpawnRegion& Region = SortedRegions[OutRegionIndex];
+	const int32 LocalX = RandomStream.RandRange(-Region.HalfExtentX, Region.HalfExtentX);
+	const int32 LocalY = RandomStream.RandRange(-Region.HalfExtentY, Region.HalfExtentY);
+	const int64 WorldDeltaX = static_cast<int64>(LocalX) * Region.AxisX.X
+		+ static_cast<int64>(LocalY) * Region.AxisY.X;
+	const int64 WorldDeltaY = static_cast<int64>(LocalX) * Region.AxisX.Y
+		+ static_cast<int64>(LocalY) * Region.AxisY.Y;
+	OutLocation.X = Region.Center.X + static_cast<int32>(
+		DivideRoundNearest(WorldDeltaX, RegionAxisScale));
+	OutLocation.Y = Region.Center.Y + static_cast<int32>(
+		DivideRoundNearest(WorldDeltaY, RegionAxisScale));
+	return true;
+}
+
+bool FSimpleSnakeFoodRules::IsLocationClear(
+	const FIntPoint Candidate,
+	const TArray<FIntPoint>& OccupiedLocations,
+	const int64 MinimumDistance)
+{
+	const int64 MinimumDistanceSquared = MinimumDistance * MinimumDistance;
+	for (const FIntPoint Occupied : OccupiedLocations)
+	{
+		const int64 DeltaX = static_cast<int64>(Candidate.X) - Occupied.X;
+		const int64 DeltaY = static_cast<int64>(Candidate.Y) - Occupied.Y;
+		if (DeltaX * DeltaX + DeltaY * DeltaY < MinimumDistanceSquared)
+		{
+			return false;
+		}
+	}
+	return true;
 }

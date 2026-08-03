@@ -55,4 +55,56 @@ bool FSimpleSnakeFoodDeterministicWinnerTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FSimpleSnakeFoodDeterministicSpawnTest,
+	"FspLite.Gameplay.FoodDeterministicSpawn",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSimpleSnakeFoodDeterministicSpawnTest::RunTest(const FString& Parameters)
+{
+	FQuantizedFoodSpawnRegion Region;
+	Region.Center = FIntPoint(10000, 20000);
+	Region.AxisX = FIntPoint(0, FSimpleSnakeFoodRules::RegionAxisScale);
+	Region.AxisY = FIntPoint(-FSimpleSnakeFoodRules::RegionAxisScale, 0);
+	Region.HalfExtentX = 5000;
+	Region.HalfExtentY = 3000;
+	const TArray<FQuantizedFoodSpawnRegion> Regions = {Region};
+
+	FIntPoint FirstLocation;
+	FIntPoint ReplayLocation;
+	int32 FirstRegion = INDEX_NONE;
+	int32 ReplayRegion = INDEX_NONE;
+	TestTrue(TEXT("A configured region can produce a spawn point"),
+		FSimpleSnakeFoodRules::SampleSpawnLocation(
+			12345, 7, 0, Regions, FirstLocation, FirstRegion));
+	TestTrue(TEXT("The same seed and sequence can be replayed"),
+		FSimpleSnakeFoodRules::SampleSpawnLocation(
+			12345, 7, 0, Regions, ReplayLocation, ReplayRegion));
+	TestEqual(TEXT("Spawn replay keeps the same region"), ReplayRegion, FirstRegion);
+	TestEqual(TEXT("Spawn replay keeps the same location"), ReplayLocation, FirstLocation);
+	TestTrue(TEXT("The sampled X remains inside the rotated region"),
+		FMath::Abs(FirstLocation.X - Region.Center.X) <= Region.HalfExtentY);
+	TestTrue(TEXT("The sampled Y remains inside the rotated region"),
+		FMath::Abs(FirstLocation.Y - Region.Center.Y) <= Region.HalfExtentX);
+	TestEqual(TEXT("Three seconds map to 180 logic frames"),
+		FSimpleSnakeFoodRules::GetSpawnIntervalFrames(3.0f, 60),
+		static_cast<int64>(180));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FSimpleSnakeFoodSpawnClearanceTest,
+	"FspLite.Gameplay.FoodSpawnClearance",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSimpleSnakeFoodSpawnClearanceTest::RunTest(const FString& Parameters)
+{
+	const TArray<FIntPoint> Occupied = {FIntPoint(100, 100)};
+	TestFalse(TEXT("A candidate inside the minimum spacing is rejected"),
+		FSimpleSnakeFoodRules::IsLocationClear(FIntPoint(130, 140), Occupied, 100));
+	TestTrue(TEXT("A candidate outside the minimum spacing is accepted"),
+		FSimpleSnakeFoodRules::IsLocationClear(FIntPoint(300, 100), Occupied, 100));
+	return true;
+}
+
 #endif

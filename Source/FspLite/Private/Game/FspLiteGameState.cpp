@@ -9,6 +9,8 @@
 #include "Net/UnrealNetwork.h"
 #include "Player/FspPlayerController.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Kismet/GameplayStatics.h"
+#include "World/FspFoodSpawnArea.h"
 
 AFspLiteGameState::AFspLiteGameState()
 {
@@ -25,6 +27,15 @@ void AFspLiteGameState::BeginPlay()
 {
 	Super::BeginPlay();
 	InitializeFoodRuntime();
+	InitializeFoodSpawnRegions();
+	ApplyGeneratedFoodSnapshot();
+	if (HasAuthority() && NextFoodSpawnLogicFrame <= 0)
+	{
+		NextFoodSpawnLogicFrame = GetAuthoritativeFrame()
+			+ FSimpleSnakeFoodRules::GetSpawnIntervalFrames(
+				FoodSpawnIntervalSeconds,
+				FspLiteSimulation::LogicFrameRate);
+	}
 }
 
 void AFspLiteGameState::Tick(const float DeltaSeconds)
@@ -46,6 +57,9 @@ void AFspLiteGameState::GetLifetimeReplicatedProps(
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AFspLiteGameState, AuthoritativeServerFrame);
 	DOREPLIFETIME_CONDITION(AFspLiteGameState, ConsumedFoodNames, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AFspLiteGameState, GeneratedFoodSnapshot, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AFspLiteGameState, NextFoodSpawnLogicFrame, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AFspLiteGameState, FoodSpawnSequence, COND_InitialOnly);
 }
 
 int64 AFspLiteGameState::GetAuthoritativeFrame() const 
@@ -247,7 +261,20 @@ void AFspLiteGameState::ExecuteLogicFrame(
 	}
 	TArray<ASnakePawn*> SortedSnakes;
 	GetSortedSnakes(SortedSnakes);
-	ProcessFoodConsumption(SortedSnakes);
+	bool bSharedGameplayFrameReady = true;
+	for (const ASnakePawn* Snake : SortedSnakes)
+	{
+		if (Snake->GetSimulationFrame() != LogicFrame)
+		{
+			bSharedGameplayFrameReady = false;
+			break;
+		}
+	}
+	if (bSharedGameplayFrameReady)
+	{
+		ProcessFoodSpawning(LogicFrame, SortedSnakes);
+		ProcessFoodConsumption(SortedSnakes);
+	}
 	LastExecutedLogicFrame = LogicFrame;
 }
 
@@ -337,6 +364,279 @@ void AFspLiteGameState::InitializeFoodRuntime()
 	bFoodRuntimeInitialized = true;
 }
 
+void AFspLiteGameState::InitializeFoodSpawnRegions()
+{
+	if (bFoodSpawnRegionsInitialized || !GetWorld())
+	{
+		return;
+	}
+
+	FoodSpawnRegions.Reset();
+	for (TActorIterator<AFspFoodSpawnArea> It(GetWorld()); It; ++It)
+	{
+		FoodSpawnRegions.Add(It->BuildQuantizedRegion());
+	}
+	FoodSpawnRegions.Sort([](
+		const FQuantizedFoodSpawnRegion& Left,
+		const FQuantizedFoodSpawnRegion& Right)
+	{
+		return Left.Priority != Right.Priority
+			? Left.Priority < Right.Priority
+			: Left.StableName.LexicalLess(Right.StableName);
+	});
+
+	if (FoodSpawnRegions.IsEmpty())
+	{
+		FQuantizedFoodSpawnRegion& Region = FoodSpawnRegions.AddDefaulted_GetRef();
+		Region.Center = FSimpleSnakeMovement::QuantizeLocation(DefaultFoodSpawnCenter);
+		Region.HalfExtentX = FMath::RoundToInt(
+			DefaultFoodSpawnHalfExtent.X * FspLiteSimulation::PositionUnitsPerCentimeter);
+		Region.HalfExtentY = FMath::RoundToInt(
+			DefaultFoodSpawnHalfExtent.Y * FspLiteSimulation::PositionUnitsPerCentimeter);
+		Region.HeightUnits = FMath::RoundToInt(
+			DefaultFoodSpawnCenter.Z * FspLiteSimulation::PositionUnitsPerCentimeter);
+		Region.StableName = TEXT("DefaultFoodSpawnRegion");
+	}
+	bFoodSpawnRegionsInitialized = true;
+}
+
+void AFspLiteGameState::ProcessFoodSpawning(
+	const int64 LogicFrame,
+	const TArray<ASnakePawn*>& SortedSnakes)
+{
+	InitializeFoodSpawnRegions();
+	const int64 IntervalFrames = FSimpleSnakeFoodRules::GetSpawnIntervalFrames(
+		FoodSpawnIntervalSeconds,
+		FspLiteSimulation::LogicFrameRate);
+	if (NextFoodSpawnLogicFrame <= 0)
+	{
+		NextFoodSpawnLogicFrame = LogicFrame + IntervalFrames;
+		return;
+	}
+
+	while (LogicFrame >= NextFoodSpawnLogicFrame)
+	{
+		TrySpawnGeneratedFood(SortedSnakes);
+		++FoodSpawnSequence;
+		NextFoodSpawnLogicFrame += IntervalFrames;
+	}
+}
+
+bool AFspLiteGameState::TrySpawnGeneratedFood(const TArray<ASnakePawn*>& SortedSnakes)
+{
+	int32 GeneratedFoodCount = 0;
+	int32 FreeSlot = INDEX_NONE;
+	TArray<FIntPoint> ActiveFoodLocations;
+	for (const FFspFoodRuntimeState& Food : FoodRuntimeStates)
+	{
+		if (Food.bGenerated)
+		{
+			++GeneratedFoodCount;
+			if (Food.bConsumed && FreeSlot == INDEX_NONE)
+			{
+				FreeSlot = Food.GeneratedSlot;
+			}
+		}
+		if (!Food.bConsumed && Food.Actor.IsValid())
+		{
+			ActiveFoodLocations.Add(Food.QuantizedLocation);
+		}
+	}
+	if (FreeSlot == INDEX_NONE)
+	{
+		if (GeneratedFoodCount >= MaximumGeneratedFoodCount)
+		{
+			return false;
+		}
+		FreeSlot = GeneratedFoodCount;
+	}
+
+	TArray<FIntPoint> SnakeLocations;
+	SnakeLocations.Reserve(SortedSnakes.Num());
+	for (const ASnakePawn* Snake : SortedSnakes)
+	{
+		SnakeLocations.Add(Snake->GetSimulationLocation());
+	}
+	const int64 MinimumFoodDistance = FMath::RoundToInt64(
+		MinimumGeneratedFoodSpacing * FspLiteSimulation::PositionUnitsPerCentimeter);
+	const int64 MinimumSnakeDistance = FMath::RoundToInt64(
+		MinimumSnakeSpawnDistance * FspLiteSimulation::PositionUnitsPerCentimeter);
+
+	for (int32 Attempt = 0; Attempt < FoodSpawnCandidateAttempts; ++Attempt)
+	{
+		FIntPoint Candidate;
+		int32 RegionIndex = INDEX_NONE;
+		if (!FSimpleSnakeFoodRules::SampleSpawnLocation(
+			static_cast<uint32>(FoodSpawnRandomSeed),
+			FoodSpawnSequence,
+			Attempt,
+			FoodSpawnRegions,
+			Candidate,
+			RegionIndex))
+		{
+			return false;
+		}
+		if (!FSimpleSnakeFoodRules::IsLocationClear(
+			Candidate,
+			ActiveFoodLocations,
+			MinimumFoodDistance)
+			|| !FSimpleSnakeFoodRules::IsLocationClear(
+				Candidate,
+				SnakeLocations,
+				MinimumSnakeDistance))
+		{
+			continue;
+		}
+
+		FFspFoodRuntimeState* Food = FindOrCreateGeneratedFoodSlot(
+			FreeSlot,
+			Candidate,
+			FoodSpawnRegions[RegionIndex].HeightUnits);
+		if (!Food)
+		{
+			return false;
+		}
+		ActivateGeneratedFood(
+			*Food,
+			Candidate,
+			FoodSpawnRegions[RegionIndex].HeightUnits);
+		RebuildGeneratedFoodSnapshot();
+		UE_LOG(
+			LogFspLite,
+			Display,
+			TEXT("Food spawned sequence=%d slot=%d location=(%.2f, %.2f) authority=%d"),
+			FoodSpawnSequence,
+			FreeSlot,
+			static_cast<double>(Candidate.X) / FspLiteSimulation::PositionUnitsPerCentimeter,
+			static_cast<double>(Candidate.Y) / FspLiteSimulation::PositionUnitsPerCentimeter,
+			HasAuthority() ? 1 : 0);
+		return true;
+	}
+	return false;
+}
+
+FFspFoodRuntimeState* AFspLiteGameState::FindOrCreateGeneratedFoodSlot(
+	const int32 Slot,
+	const FIntPoint Location,
+	const int32 HeightUnits)
+{
+	for (FFspFoodRuntimeState& Food : FoodRuntimeStates)
+	{
+		if (Food.bGenerated && Food.GeneratedSlot == Slot)
+		{
+			return &Food;
+		}
+	}
+	if (!FoodActorClass || !GetWorld())
+	{
+		return nullptr;
+	}
+
+	const FVector SpawnLocation(
+		static_cast<double>(Location.X) / FspLiteSimulation::PositionUnitsPerCentimeter,
+		static_cast<double>(Location.Y) / FspLiteSimulation::PositionUnitsPerCentimeter,
+		static_cast<double>(HeightUnits) / FspLiteSimulation::PositionUnitsPerCentimeter);
+	const FTransform SpawnTransform(FRotator::ZeroRotator, SpawnLocation);
+	FActorSpawnParameters SpawnParameters;
+	SpawnParameters.Owner = this;
+	SpawnParameters.Name = FName(*FString::Printf(TEXT("GeneratedFood_%d"), Slot));
+	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	SpawnParameters.bDeferConstruction = true;
+	AActor* FoodActor = GetWorld()->SpawnActor<AActor>(FoodActorClass, SpawnTransform, SpawnParameters);
+	if (!FoodActor)
+	{
+		return nullptr;
+	}
+	FoodActor->SetReplicates(false);
+	FoodActor->SetActorEnableCollision(false);
+	FoodActor->SetActorTickEnabled(false);
+	UGameplayStatics::FinishSpawningActor(FoodActor, SpawnTransform);
+	FoodActor->SetActorEnableCollision(false);
+	FoodActor->SetActorTickEnabled(false);
+
+	FFspFoodRuntimeState& Food = FoodRuntimeStates.AddDefaulted_GetRef();
+	Food.Actor = FoodActor;
+	Food.StableName = SpawnParameters.Name;
+	Food.GeneratedSlot = Slot;
+	Food.bGenerated = true;
+	Food.bConsumed = true;
+	return &Food;
+}
+
+void AFspLiteGameState::ActivateGeneratedFood(
+	FFspFoodRuntimeState& Food,
+	const FIntPoint Location,
+	const int32 HeightUnits)
+{
+	Food.QuantizedLocation = Location;
+	Food.bConsumed = false;
+	if (AActor* FoodActor = Food.Actor.Get())
+	{
+		const FVector WorldLocation(
+			static_cast<double>(Location.X) / FspLiteSimulation::PositionUnitsPerCentimeter,
+			static_cast<double>(Location.Y) / FspLiteSimulation::PositionUnitsPerCentimeter,
+			static_cast<double>(HeightUnits) / FspLiteSimulation::PositionUnitsPerCentimeter);
+		FoodActor->SetActorLocation(WorldLocation, false, nullptr, ETeleportType::TeleportPhysics);
+		FoodActor->SetActorEnableCollision(false);
+		FoodActor->SetActorHiddenInGame(false);
+	}
+}
+
+void AFspLiteGameState::RebuildGeneratedFoodSnapshot()
+{
+	GeneratedFoodSnapshot.Reset();
+	for (const FFspFoodRuntimeState& Food : FoodRuntimeStates)
+	{
+		if (!Food.bGenerated || Food.bConsumed || !Food.Actor.IsValid())
+		{
+			continue;
+		}
+		FFspGeneratedFoodSnapshot& Snapshot = GeneratedFoodSnapshot.AddDefaulted_GetRef();
+		Snapshot.Slot = Food.GeneratedSlot;
+		Snapshot.Location = Food.QuantizedLocation;
+		Snapshot.HeightUnits = FMath::RoundToInt(
+			Food.Actor->GetActorLocation().Z * FspLiteSimulation::PositionUnitsPerCentimeter);
+	}
+	GeneratedFoodSnapshot.Sort([](
+		const FFspGeneratedFoodSnapshot& Left,
+		const FFspGeneratedFoodSnapshot& Right)
+	{
+		return Left.Slot < Right.Slot;
+	});
+}
+
+void AFspLiteGameState::ApplyGeneratedFoodSnapshot()
+{
+	if (!bFoodRuntimeInitialized)
+	{
+		return;
+	}
+	for (FFspFoodRuntimeState& Food : FoodRuntimeStates)
+	{
+		if (Food.bGenerated)
+		{
+			Food.bConsumed = true;
+			if (AActor* FoodActor = Food.Actor.Get())
+			{
+				FoodActor->SetActorHiddenInGame(true);
+			}
+		}
+	}
+	for (const FFspGeneratedFoodSnapshot& Snapshot : GeneratedFoodSnapshot)
+	{
+		if (FFspFoodRuntimeState* Food = FindOrCreateGeneratedFoodSlot(
+			Snapshot.Slot,
+			Snapshot.Location,
+			Snapshot.HeightUnits))
+		{
+			ActivateGeneratedFood(
+				*Food,
+				Snapshot.Location,
+				Snapshot.HeightUnits);
+		}
+	}
+}
+
 void AFspLiteGameState::ProcessFoodConsumption(const TArray<ASnakePawn*>& SortedSnakes)
 {
 	InitializeFoodRuntime();
@@ -375,11 +675,26 @@ void AFspLiteGameState::ProcessFoodConsumption(const TArray<ASnakePawn*>& Sorted
 void AFspLiteGameState::ConsumeFood(FFspFoodRuntimeState& Food)
 {
 	Food.bConsumed = true;
-	ConsumedFoodNames.AddUnique(Food.StableName);
+	if (!Food.bGenerated)
+	{
+		ConsumedFoodNames.AddUnique(Food.StableName);
+	}
 	if (AActor* FoodActor = Food.Actor.Get())
 	{
 		FoodActor->SetActorEnableCollision(false);
 		FoodActor->SetActorHiddenInGame(true);
+	}
+	if (Food.bGenerated)
+	{
+		RebuildGeneratedFoodSnapshot();
+	}
+}
+
+void AFspLiteGameState::OnRep_GeneratedFoodSnapshot()
+{
+	if (HasActorBegunPlay())
+	{
+		ApplyGeneratedFoodSnapshot();
 	}
 }
 
@@ -392,6 +707,10 @@ void AFspLiteGameState::OnRep_ConsumedFoodNames()
 	InitializeFoodRuntime();
 	for (FFspFoodRuntimeState& Food : FoodRuntimeStates)
 	{
+		if (Food.bGenerated)
+		{
+			continue;
+		}
 		Food.bConsumed = ConsumedFoodNames.Contains(Food.StableName);
 		if (AActor* FoodActor = Food.Actor.Get())
 		{
