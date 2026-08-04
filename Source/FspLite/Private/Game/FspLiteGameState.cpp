@@ -3,6 +3,7 @@
 #include "Character/SnakePawn.h"
 #include "Core/FspLiteLog.h"
 #include "EngineUtils.h"
+#include "GameFramework/PlayerStart.h"
 #include "GameFramework/PlayerState.h"
 #include "Gameplay/SimpleSnakeGameplay.h"
 #include "Movement/SimpleSnakeMovement.h"
@@ -30,6 +31,7 @@ void AFspLiteGameState::BeginPlay()
 	Super::BeginPlay();
 	InitializeFoodRuntime();
 	InitializeFoodSpawnRegions();
+	InitializeRespawnStarts();
 	ApplyGeneratedFoodSnapshot();
 	if (HasAuthority() && NextFoodSpawnLogicFrame <= 0)
 	{
@@ -64,6 +66,7 @@ void AFspLiteGameState::GetLifetimeReplicatedProps(
 	DOREPLIFETIME_CONDITION(AFspLiteGameState, GeneratedFoodSnapshot, COND_InitialOnly);
 	DOREPLIFETIME_CONDITION(AFspLiteGameState, NextFoodSpawnLogicFrame, COND_InitialOnly);
 	DOREPLIFETIME_CONDITION(AFspLiteGameState, FoodSpawnSequence, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AFspLiteGameState, RespawnSequence, COND_InitialOnly);
 }
 
 int64 AFspLiteGameState::GetAuthoritativeFrame() const 
@@ -276,8 +279,10 @@ void AFspLiteGameState::ExecuteLogicFrame(
 	}
 	if (bSharedGameplayFrameReady)
 	{
+		ProcessSnakeCollisions(LogicFrame, SortedSnakes);
 		ProcessFoodSpawning(LogicFrame, SortedSnakes);
 		ProcessFoodConsumption(SortedSnakes);
+		ProcessSnakeRespawns(LogicFrame, SortedSnakes);
 	}
 	LastExecutedLogicFrame = LogicFrame;
 }
@@ -335,6 +340,199 @@ void AFspLiteGameState::GetSortedSnakes(TArray<ASnakePawn*>& OutSnakes) const
 		const int32 RightId = RightPlayerState ? RightPlayerState->GetPlayerId() : Right.GetUniqueID();
 		return LeftId < RightId;
 	});
+}
+
+void AFspLiteGameState::InitializeRespawnStarts()
+{
+	if (bRespawnStartsInitialized || !GetWorld())
+	{
+		return;
+	}
+
+	RespawnStarts.Reset();
+	for (TActorIterator<APlayerStart> It(GetWorld()); It; ++It)
+	{
+		const APlayerStart* PlayerStart = *It;
+		const FVector StartLocation = PlayerStart->GetActorLocation();
+		FFspRespawnStart& Start = RespawnStarts.AddDefaulted_GetRef();
+		Start.StableName = PlayerStart->GetFName();
+		Start.Location = FSimpleSnakeMovement::QuantizeLocation(StartLocation);
+		Start.Yaw = FSimpleSnakeMovement::QuantizeYaw(PlayerStart->GetActorRotation().Yaw);
+		Start.Height = StartLocation.Z;
+	}
+	RespawnStarts.Sort([](const FFspRespawnStart& Left, const FFspRespawnStart& Right)
+	{
+		return Left.StableName.LexicalLess(Right.StableName);
+	});
+	bRespawnStartsInitialized = true;
+}
+
+void AFspLiteGameState::ProcessSnakeCollisions(
+	const int64 LogicFrame,
+	const TArray<ASnakePawn*>& SortedSnakes)
+{
+	const int64 HeadRadius = FMath::RoundToInt64(
+		HeadCollisionRadius * FspLiteSimulation::PositionUnitsPerCentimeter);
+	const int64 BodyRadius = FMath::RoundToInt64(
+		BodyCollisionRadius * FspLiteSimulation::PositionUnitsPerCentimeter);
+	TArray<TArray<FIntPoint>> BodyLocations;
+	BodyLocations.SetNum(SortedSnakes.Num());
+	TArray<FName> DeathReasons;
+	DeathReasons.Init(NAME_None, SortedSnakes.Num());
+
+	for (int32 Index = 0; Index < SortedSnakes.Num(); ++Index)
+	{
+		if (SortedSnakes[Index] && SortedSnakes[Index]->IsAlive())
+		{
+			SortedSnakes[Index]->GetBodySimulationLocations(BodyLocations[Index]);
+		}
+	}
+
+	auto RecordDeath = [&DeathReasons](const int32 Index, const FName Reason)
+	{
+		if (DeathReasons.IsValidIndex(Index) && DeathReasons[Index].IsNone())
+		{
+			DeathReasons[Index] = Reason;
+		}
+	};
+
+	static const FName SelfBodyReason(TEXT("SelfBody"));
+	static const FName OtherHeadReason(TEXT("OtherHead"));
+	static const FName OtherBodyReason(TEXT("OtherBody"));
+	for (int32 Index = 0; Index < SortedSnakes.Num(); ++Index)
+	{
+		const ASnakePawn* Snake = SortedSnakes[Index];
+		if (Snake && Snake->IsAlive()
+			&& FSimpleSnakeCollisionRules::HasSelfBodyCollision(
+				Snake->GetSimulationLocation(),
+				BodyLocations[Index],
+				SelfCollisionIgnoreBodySegments,
+				HeadRadius,
+				BodyRadius,
+				SelfCollisionRadiusScale))
+		{
+			RecordDeath(Index, SelfBodyReason);
+		}
+	}
+
+	for (int32 FirstIndex = 0; FirstIndex < SortedSnakes.Num(); ++FirstIndex)
+	{
+		const ASnakePawn* FirstSnake = SortedSnakes[FirstIndex];
+		if (!FirstSnake || !FirstSnake->IsAlive())
+		{
+			continue;
+		}
+		for (int32 SecondIndex = FirstIndex + 1; SecondIndex < SortedSnakes.Num(); ++SecondIndex)
+		{
+			const ASnakePawn* SecondSnake = SortedSnakes[SecondIndex];
+			if (SecondSnake && SecondSnake->IsAlive()
+				&& FSimpleSnakeCollisionRules::DoCirclesOverlap(
+					FirstSnake->GetSimulationLocation(),
+					HeadRadius,
+					SecondSnake->GetSimulationLocation(),
+					HeadRadius))
+			{
+				RecordDeath(FirstIndex, OtherHeadReason);
+				RecordDeath(SecondIndex, OtherHeadReason);
+			}
+		}
+	}
+
+	for (int32 SnakeIndex = 0; SnakeIndex < SortedSnakes.Num(); ++SnakeIndex)
+	{
+		const ASnakePawn* Snake = SortedSnakes[SnakeIndex];
+		if (!Snake || !Snake->IsAlive())
+		{
+			continue;
+		}
+		for (int32 OtherIndex = 0; OtherIndex < SortedSnakes.Num(); ++OtherIndex)
+		{
+			if (SnakeIndex == OtherIndex || !SortedSnakes[OtherIndex] || !SortedSnakes[OtherIndex]->IsAlive())
+			{
+				continue;
+			}
+			for (const FIntPoint OtherBodyLocation : BodyLocations[OtherIndex])
+			{
+				if (FSimpleSnakeCollisionRules::DoCirclesOverlap(
+					Snake->GetSimulationLocation(),
+					HeadRadius,
+					OtherBodyLocation,
+					BodyRadius))
+				{
+					RecordDeath(SnakeIndex, OtherBodyReason);
+					break;
+				}
+			}
+		}
+	}
+
+	const int64 RespawnDelayFrames = FMath::Max<int64>(
+		0,
+		FMath::RoundToInt64(RespawnDelaySeconds * FspLiteSimulation::LogicFrameRate));
+	for (int32 Index = 0; Index < SortedSnakes.Num(); ++Index)
+	{
+		ASnakePawn* Snake = SortedSnakes[Index];
+		if (!Snake || DeathReasons[Index].IsNone())
+		{
+			continue;
+		}
+		Snake->Kill(LogicFrame, LogicFrame + RespawnDelayFrames);
+		if (HasAuthority())
+		{
+			UE_LOG(LogFspLite, Display, TEXT("Snake %s died reason=%s logicFrame=%lld"),
+				*Snake->GetName(), *DeathReasons[Index].ToString(), LogicFrame);
+		}
+	}
+}
+
+void AFspLiteGameState::ProcessSnakeRespawns(
+	const int64 LogicFrame,
+	const TArray<ASnakePawn*>& SortedSnakes)
+{
+	InitializeRespawnStarts();
+	for (ASnakePawn* Snake : SortedSnakes)
+	{
+		if (!Snake || Snake->IsAlive())
+		{
+			continue;
+		}
+		const int64 RespawnLogicFrame = Snake->GetRespawnLogicFrame();
+		if (RespawnLogicFrame != INDEX_NONE && LogicFrame < RespawnLogicFrame)
+		{
+			continue;
+		}
+
+		FIntPoint RespawnLocation = Snake->GetSimulationLocation();
+		int32 RespawnYaw = Snake->GetSimulationYaw();
+		float RespawnHeight = Snake->GetSimulationHeight();
+		const int32 RespawnStartIndex = FSimpleSnakeCollisionRules::SelectRespawnIndex(
+			static_cast<uint32>(RespawnRandomSeed),
+			RespawnSequence,
+			RespawnStarts.Num());
+		++RespawnSequence;
+		if (RespawnStarts.IsValidIndex(RespawnStartIndex))
+		{
+			const FFspRespawnStart& Start = RespawnStarts[RespawnStartIndex];
+			RespawnLocation = Start.Location;
+			RespawnYaw = Start.Yaw;
+			RespawnHeight = Start.Height;
+		}
+		else if (!bLoggedMissingRespawnStarts)
+		{
+			bLoggedMissingRespawnStarts = true;
+			if (HasAuthority())
+			{
+				UE_LOG(LogFspLite, Warning, TEXT("No PlayerStart found; respawning at the death location."));
+			}
+		}
+
+		Snake->RespawnAt(LogicFrame, RespawnLocation, RespawnYaw, RespawnHeight);
+		if (HasAuthority())
+		{
+			UE_LOG(LogFspLite, Display, TEXT("Snake %s respawned logicFrame=%lld startIndex=%d"),
+				*Snake->GetName(), LogicFrame, RespawnStartIndex);
+		}
+	}
 }
 
 void AFspLiteGameState::InitializeFoodRuntime()
@@ -469,7 +667,10 @@ bool AFspLiteGameState::TrySpawnGeneratedFood(const TArray<ASnakePawn*>& SortedS
 	SnakeLocations.Reserve(SortedSnakes.Num());
 	for (const ASnakePawn* Snake : SortedSnakes)
 	{
-		SnakeLocations.Add(Snake->GetSimulationLocation());
+		if (Snake && Snake->IsAlive())
+		{
+			SnakeLocations.Add(Snake->GetSimulationLocation());
+		}
 	}
 
 
@@ -664,11 +865,21 @@ void AFspLiteGameState::ProcessFoodConsumption(const TArray<ASnakePawn*>& Sorted
 		return;
 	}
 
+	TArray<ASnakePawn*> LiveSnakes;
 	TArray<FIntPoint> HeadLocations;
+	LiveSnakes.Reserve(SortedSnakes.Num());
 	HeadLocations.Reserve(SortedSnakes.Num());
-	for (const ASnakePawn* Snake : SortedSnakes)
+	for (ASnakePawn* Snake : SortedSnakes)
 	{
-		HeadLocations.Add(Snake->GetSimulationLocation());
+		if (Snake && Snake->IsAlive())
+		{
+			LiveSnakes.Add(Snake);
+			HeadLocations.Add(Snake->GetSimulationLocation());
+		}
+	}
+	if (LiveSnakes.IsEmpty())
+	{
+		return;
 	}
 	const int64 QuantizedRadius = FMath::RoundToInt64(
 		FoodConsumeRadius * FspLiteSimulation::PositionUnitsPerCentimeter);
@@ -685,7 +896,7 @@ void AFspLiteGameState::ProcessFoodConsumption(const TArray<ASnakePawn*>& Sorted
 			QuantizedRadius);
 		if (ConsumerIndex != INDEX_NONE)
 		{
-			SortedSnakes[ConsumerIndex]->AddBodySegments(BodySegmentsPerFood);
+			LiveSnakes[ConsumerIndex]->AddBodySegments(BodySegmentsPerFood);
 			ConsumeFood(Food);
 		}
 	}

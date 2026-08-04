@@ -46,6 +46,17 @@ uint32 MixSpawnSeed(const uint32 Seed, const int32 SpawnSequence, const int32 At
 	Value ^= Value >> 16;
 	return Value;
 }
+
+uint32 MixRespawnSeed(const uint32 Seed, const int32 RespawnSequence)
+{
+	uint32 Value = Seed ^ (static_cast<uint32>(RespawnSequence + 1) * 0x9e3779b9u);
+	Value ^= Value >> 16;
+	Value *= 0x7feb352du;
+	Value ^= Value >> 15;
+	Value *= 0x846ca68bu;
+	Value ^= Value >> 16;
+	return Value;
+}
 }
 #pragma endregion 工具函数
 
@@ -235,3 +246,52 @@ bool FSimpleSnakeFoodRules::IsLocationClear(
 	return true;
 }
 #pragma endregion 食物规则
+
+bool FSimpleSnakeCollisionRules::DoCirclesOverlap(
+	const FIntPoint FirstLocation,
+	const int64 FirstRadius,
+	const FIntPoint SecondLocation,
+	const int64 SecondRadius)
+{
+	const int64 DeltaX = static_cast<int64>(FirstLocation.X) - SecondLocation.X;
+	const int64 DeltaY = static_cast<int64>(FirstLocation.Y) - SecondLocation.Y;
+	const int64 CombinedRadius = FMath::Max<int64>(0, FirstRadius) + FMath::Max<int64>(0, SecondRadius);
+	return DeltaX * DeltaX + DeltaY * DeltaY <= CombinedRadius * CombinedRadius;
+}
+
+bool FSimpleSnakeCollisionRules::HasSelfBodyCollision(
+	const FIntPoint HeadLocation,
+	const TArray<FIntPoint>& BodyLocations,
+	const int32 IgnoredBodySegmentCount,
+	const int64 HeadRadius,
+	const int64 BodyRadius,
+	const float RadiusScale)
+{
+	const int32 FirstTestedSegment = FMath::Clamp(IgnoredBodySegmentCount, 0, BodyLocations.Num());
+	const float ClampedRadiusScale = FMath::Max(0.0f, RadiusScale);
+	const int64 ScaledHeadRadius = FMath::RoundToInt64(
+		ClampedRadiusScale * FMath::Max<int64>(0, HeadRadius));
+	const int64 ScaledBodyRadius = FMath::RoundToInt64(
+		ClampedRadiusScale * FMath::Max<int64>(0, BodyRadius));
+	for (int32 Index = FirstTestedSegment; Index < BodyLocations.Num(); ++Index)
+	{
+		if (DoCirclesOverlap(HeadLocation, ScaledHeadRadius, BodyLocations[Index], ScaledBodyRadius))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+int32 FSimpleSnakeCollisionRules::SelectRespawnIndex(
+	const uint32 RandomSeed,
+	const int32 RespawnSequence,
+	const int32 NumRespawnStarts)
+{
+	if (NumRespawnStarts <= 0)
+	{
+		return INDEX_NONE;
+	}
+	FRandomStream RandomStream(static_cast<int32>(MixRespawnSeed(RandomSeed, RespawnSequence)));
+	return RandomStream.RandRange(0, NumRespawnStarts - 1);
+}

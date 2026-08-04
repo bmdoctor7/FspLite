@@ -62,6 +62,14 @@ struct FSPLITE_API FSimpleSnakeSimulationState
 	UPROPERTY()
 	int32 Yaw = 0;
 
+	// Death is part of the frame-simulated state so existing peers and late joiners
+	// agree on whether this pawn should advance.
+	UPROPERTY()
+	bool bAlive = true;
+
+	UPROPERTY()
+	int64 RespawnLogicFrame = INDEX_NONE;
+
 	bool operator==(const FSimpleSnakeSimulationState& Other) const = default;
 };
 

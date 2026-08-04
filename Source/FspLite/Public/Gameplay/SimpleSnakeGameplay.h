@@ -84,3 +84,21 @@ public:
 		const TArray<FIntPoint>& OccupiedLocations,
 		int64 MinimumDistance);
 };
+
+class FSPLITE_API FSimpleSnakeCollisionRules
+{
+public:
+	static bool DoCirclesOverlap(
+		FIntPoint FirstLocation,
+		int64 FirstRadius,
+		FIntPoint SecondLocation,
+		int64 SecondRadius);
+	static bool HasSelfBodyCollision(
+		FIntPoint HeadLocation,
+		const TArray<FIntPoint>& BodyLocations,
+		int32 IgnoredBodySegmentCount,
+		int64 HeadRadius,
+		int64 BodyRadius,
+		float RadiusScale);
+	static int32 SelectRespawnIndex(uint32 RandomSeed, int32 RespawnSequence, int32 NumRespawnStarts);
+};

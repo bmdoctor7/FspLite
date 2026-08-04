@@ -53,4 +53,23 @@ bool FSimpleSnakeDeterminismTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FSimpleSnakeDeadStateTest,
+	"FspLite.Movement.DeadStateDoesNotAdvance",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSimpleSnakeDeadStateTest::RunTest(const FString& Parameters)
+{
+	FSimpleSnakeSimulationState State;
+	State.Location = FIntPoint(100, 200);
+	State.Yaw = 90000;
+	State.bAlive = false;
+	FSimpleSnakeMovement::Step(State, MAX_int16);
+
+	TestEqual(TEXT("A dead snake still advances its simulation frame"), State.Frame, static_cast<int64>(1));
+	TestEqual(TEXT("A dead snake remains at its death location"), State.Location, FIntPoint(100, 200));
+	TestEqual(TEXT("A dead snake does not accept turn input"), State.Yaw, 90000);
+	return true;
+}
+
 #endif

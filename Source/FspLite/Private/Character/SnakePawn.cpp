@@ -95,6 +95,7 @@ void ASnakePawn::BeginPlay()
 	}
 	UpdatePresentationTarget(true);
 	InitializeBody();
+	UpdateAlivePresentationState();
 }
 
 void ASnakePawn::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -240,15 +241,18 @@ void ASnakePawn::ApplySimulationFrame(const int64 Frame,const int16 QuantizedTur
 
 	///改变当前帧状态和历史帧状态
 	FSimpleSnakeMovement::Step(SimulationState, QuantizedTurnInput);
-	BodyTrail.AddHeadSample(SimulationState.Location);
-	BodyTrail.TrimHistory(GetMaximumTrailHistoryDistance());
-	UpdatePresentationTarget(false);
-	UpdateBodyPresentationTargets(false);
+	if (SimulationState.bAlive)
+	{
+		BodyTrail.AddHeadSample(SimulationState.Location);
+		BodyTrail.TrimHistory(GetMaximumTrailHistoryDistance());
+		UpdatePresentationTarget(false);
+		UpdateBodyPresentationTargets(false);
+	}
 }
 
 void ASnakePawn::AddBodySegments(const int32 SegmentCount)
 {
-	if (SegmentCount <= 0)
+	if (!SimulationState.bAlive || SegmentCount <= 0)
 	{
 		return;
 	}
@@ -258,6 +262,69 @@ void ASnakePawn::AddBodySegments(const int32 SegmentCount)
 		MaximumBodySegmentCount);
 	EnsureBodySegmentActors();
 	UpdateBodyPresentationTargets(false);
+}
+
+void ASnakePawn::GetBodySimulationLocations(TArray<FIntPoint>& OutLocations) const
+{
+	OutLocations.Reset();
+	if (!SimulationState.bAlive)
+	{
+		return;
+	}
+
+	OutLocations.Reserve(BodySegmentCount);
+	for (int32 Index = 0; Index < BodySegmentCount; ++Index)
+	{
+		const float DistanceCentimeters = HeadToFirstBodyDistance + Index * BodySegmentSpacing;
+		FIntPoint Location;
+		float UnusedYaw = 0.0f;
+		if (BodyTrail.SampleDistanceBehindHead(
+			FMath::RoundToInt64(DistanceCentimeters * FspLiteSimulation::PositionUnitsPerCentimeter),
+			Location,
+			UnusedYaw))
+		{
+			OutLocations.Add(Location);
+		}
+	}
+}
+
+void ASnakePawn::Kill(const int64 LogicFrame, const int64 RespawnLogicFrame)
+{
+	if (!SimulationState.bAlive)
+	{
+		return;
+	}
+
+	SimulationState.bAlive = false;
+	SimulationState.RespawnLogicFrame = FMath::Max(LogicFrame, RespawnLogicFrame);
+	UpdateAlivePresentationState();
+}
+
+void ASnakePawn::RespawnAt(
+	const int64 LogicFrame,
+	const FIntPoint Location,
+	const int32 Yaw,
+	const float Height)
+{
+	SimulationState.Frame = LogicFrame;
+	SimulationState.PreviousLocation = Location;
+	SimulationState.Location = Location;
+	SimulationState.PreviousYaw = Yaw;
+	SimulationState.Yaw = Yaw;
+	SimulationState.bAlive = true;
+	SimulationState.RespawnLogicFrame = INDEX_NONE;
+	PresentationHeight = Height;
+
+	BodySegmentCount = FMath::Clamp(InitialBodySegmentCount, 0, MaximumBodySegmentCount);
+	BodyTrail.Reset(
+		SimulationState.Location,
+		SimulationState.Yaw,
+		GetMaximumTrailHistoryDistance());
+	RemoveExcessBodySegmentActors();
+	EnsureBodySegmentActors();
+	UpdatePresentationTarget(true);
+	UpdateBodyPresentationTargets(true);
+	UpdateAlivePresentationState();
 }
 
 void ASnakePawn::SubmitTurnInput(const int16 QuantizedTurnInput)
@@ -280,6 +347,10 @@ void ASnakePawn::OnRep_SimulationState(const FSimpleSnakeSimulationState& Previo
 		return;
 	}
 	UpdatePresentationTarget(false);
+	if (HasActorBegunPlay())
+	{
+		UpdateAlivePresentationState();
+	}
 }
 
 void ASnakePawn::UpdatePresentationTarget(const bool bSnap)
@@ -324,6 +395,35 @@ void ASnakePawn::InitializeBody()
 	UpdateBodyPresentationTargets(true);
 }
 
+void ASnakePawn::UpdateAlivePresentationState()
+{
+	const bool bShouldHide = !SimulationState.bAlive;
+	SetActorHiddenInGame(bShouldHide);
+	for (AActor* BodySegment : BodySegmentActors)
+	{
+		if (IsValid(BodySegment))
+		{
+			BodySegment->SetActorHiddenInGame(bShouldHide);
+		}
+	}
+}
+
+void ASnakePawn::RemoveExcessBodySegmentActors()
+{
+	while (BodySegmentActors.Num() > BodySegmentCount)
+	{
+		AActor* BodySegment = BodySegmentActors.Pop(EAllowShrinking::No);
+		if (IsValid(BodySegment))
+		{
+			BodySegment->Destroy();
+		}
+	}
+	BodyPresentationStartLocations.SetNum(BodySegmentActors.Num());
+	BodyPresentationTargetLocations.SetNum(BodySegmentActors.Num());
+	BodyPresentationStartYaws.SetNum(BodySegmentActors.Num());
+	BodyPresentationTargetYaws.SetNum(BodySegmentActors.Num());
+}
+
 void ASnakePawn::EnsureBodySegmentActors()
 {
 	if (!BodySegmentClass || !GetWorld())
@@ -350,6 +450,7 @@ void ASnakePawn::EnsureBodySegmentActors()
 		UGameplayStatics::FinishSpawningActor(BodySegment, SpawnTransform);
 		BodySegment->SetActorEnableCollision(false);
 		BodySegment->SetActorTickEnabled(false);
+		BodySegment->SetActorHiddenInGame(!SimulationState.bAlive);
 		BodySegmentActors.Add(BodySegment);
 	}
 

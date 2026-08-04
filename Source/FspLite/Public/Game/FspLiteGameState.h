@@ -23,6 +23,14 @@ struct FFspFoodRuntimeState
 	bool bConsumed = false;
 };
 
+struct FFspRespawnStart
+{
+	FName StableName;
+	FIntPoint Location = FIntPoint::ZeroValue;
+	int32 Yaw = 0;
+	float Height = 0.0f;
+};
+
 /**
  * @brief 生成食物快照
  * 用于在游戏运行时记录生成食物的状态，用于客户端中途加入时同步生成食物的状态
@@ -68,6 +76,9 @@ private:
 	void BroadcastRecentFrames();
 	void RequestMissingFrameHistory(float DeltaSeconds); //客户端连续缺帧超 1 秒时，向服务器请求补帧
 	void GetSortedSnakes(TArray<class ASnakePawn*>& OutSnakes) const;
+	void InitializeRespawnStarts();
+	void ProcessSnakeCollisions(int64 LogicFrame, const TArray<class ASnakePawn*>& SortedSnakes);
+	void ProcessSnakeRespawns(int64 LogicFrame, const TArray<class ASnakePawn*>& SortedSnakes);
 
 	void InitializeFoodRuntime(); //为已有的食物实例构建运行时状态
 	void InitializeFoodSpawnRegions(); //初始化食物生成区域
@@ -84,6 +95,25 @@ private:
 	void OnRep_ConsumedFoodNames(); //中途加入的客户端在初始同步时使用，隐藏已被吃掉的食物
 	UFUNCTION()
 	void OnRep_GeneratedFoodSnapshot();
+
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Collision", meta = (ClampMin = "0.0"))
+	float HeadCollisionRadius = 40.0f;
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Collision", meta = (ClampMin = "0.0"))
+	float BodyCollisionRadius = 45.0f;
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Collision", meta = (ClampMin = "0"))
+	int32 SelfCollisionIgnoreBodySegments = 2;
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Collision", meta = (ClampMin = "0.0"))
+	float SelfCollisionRadiusScale = 0.8f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Respawn", meta = (ClampMin = "0.0"))
+	float RespawnDelaySeconds = 1.0f;
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Respawn")
+	int32 RespawnRandomSeed = 20260804;
+	UPROPERTY(Replicated)
+	int32 RespawnSequence = 0;
+	TArray<FFspRespawnStart> RespawnStarts;
+	bool bRespawnStartsInitialized = false;
+	bool bLoggedMissingRespawnStarts = false;
 
 	/**
 	 * @brief 食物相关设置

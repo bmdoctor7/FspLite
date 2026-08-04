@@ -31,8 +31,15 @@ public:
 	void ApplySimulationFrame(int64 Frame, int16 QuantizedTurnInput); //推进一个逻辑帧（逻辑与表现层唯一接口）
 	void AddBodySegments(int32 SegmentCount);
 	FIntPoint GetSimulationLocation() const { return SimulationState.Location; }
+	int32 GetSimulationYaw() const { return SimulationState.Yaw; }
 	int64 GetSimulationFrame() const { return SimulationState.Frame; }
 	int32 GetBodySegmentCount() const { return BodySegmentCount; }
+	bool IsAlive() const { return SimulationState.bAlive; }
+	int64 GetRespawnLogicFrame() const { return SimulationState.RespawnLogicFrame; }
+	float GetSimulationHeight() const { return PresentationHeight; }
+	void GetBodySimulationLocations(TArray<FIntPoint>& OutLocations) const;
+	void Kill(int64 LogicFrame, int64 RespawnLogicFrame);
+	void RespawnAt(int64 LogicFrame, FIntPoint Location, int32 Yaw, float Height);
 
 protected:
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
@@ -46,8 +53,10 @@ private:
 	void SubmitTurnInput(int16 QuantizedTurnInput);
 	void UpdatePresentationTarget(bool bSnap);
 	void InitializeBody();
+	void UpdateAlivePresentationState();
 	
-	void EnsureBodySegmentActors(); //生成每一节身体的弱引用
+	void EnsureBodySegmentActors(); //生成每一节身体的弱引用，限制身体长度
+	void RemoveExcessBodySegmentActors();
 	void UpdateBodyPresentationTargets(bool bSnap);
 	int64 GetMaximumTrailHistoryDistance() const;
 

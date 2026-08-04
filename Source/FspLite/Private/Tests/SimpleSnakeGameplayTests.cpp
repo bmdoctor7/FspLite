@@ -107,4 +107,39 @@ bool FSimpleSnakeFoodSpawnClearanceTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FSimpleSnakeCollisionRulesTest,
+	"FspLite.Gameplay.CollisionRules",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSimpleSnakeCollisionRulesTest::RunTest(const FString& Parameters)
+{
+	TestTrue(TEXT("Heads that overlap both count as a collision"),
+		FSimpleSnakeCollisionRules::DoCirclesOverlap(
+			FIntPoint::ZeroValue, 400, FIntPoint(700, 0), 400));
+	TestTrue(TEXT("A head can collide with another snake body"),
+		FSimpleSnakeCollisionRules::DoCirclesOverlap(
+			FIntPoint::ZeroValue, 400, FIntPoint(700, 0), 400));
+	TestFalse(TEXT("Separated circles do not collide"),
+		FSimpleSnakeCollisionRules::DoCirclesOverlap(
+			FIntPoint::ZeroValue, 400, FIntPoint(801, 0), 400));
+
+	const TArray<FIntPoint> BodyLocations = {
+		FIntPoint(0, 0), FIntPoint(20, 0), FIntPoint(600, 0)};
+	TestTrue(TEXT("Self collision checks body segments after the ignored lead-in"),
+		FSimpleSnakeCollisionRules::HasSelfBodyCollision(
+			FIntPoint::ZeroValue, BodyLocations, 2, 400, 400, 0.8f));
+	TestFalse(TEXT("The first two nearby body segments are ignored"),
+		FSimpleSnakeCollisionRules::HasSelfBodyCollision(
+			FIntPoint::ZeroValue, BodyLocations, 3, 400, 400, 0.8f));
+
+	const int32 FirstIndex = FSimpleSnakeCollisionRules::SelectRespawnIndex(12345, 7, 4);
+	const int32 ReplayIndex = FSimpleSnakeCollisionRules::SelectRespawnIndex(12345, 7, 4);
+	TestTrue(TEXT("A respawn index stays inside the configured starts"), FirstIndex >= 0 && FirstIndex < 4);
+	TestEqual(TEXT("The same respawn seed and sequence replay identically"), ReplayIndex, FirstIndex);
+	TestEqual(TEXT("No respawn start returns no index"),
+		FSimpleSnakeCollisionRules::SelectRespawnIndex(12345, 7, 0), INDEX_NONE);
+	return true;
+}
+
 #endif

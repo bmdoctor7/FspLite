@@ -36,6 +36,10 @@ void FSimpleSnakeMovement::Step(FSimpleSnakeSimulationState& State,const int16 Q
 	State.PreviousLocation = State.Location;
 	State.PreviousYaw = State.Yaw;
 	++State.Frame;
+	if (!State.bAlive)
+	{
+		return;
+	}
 
 	/// 计算转向增量并更新Yaw
 	const int64 TurnDenominator = static_cast<int64>(MAX_int16) * FspLiteSimulation::LogicFrameRate;
