@@ -9,16 +9,24 @@
 class AFspPlayerController;
 class AActor;
 
+/**
+ * @brief 食物运行时状态
+ * 用于在游戏运行时跟踪每个食物的状态
+ */
 struct FFspFoodRuntimeState
 {
 	TWeakObjectPtr<AActor> Actor;
-	FName StableName;
-	FIntPoint QuantizedLocation = FIntPoint::ZeroValue;
+	FName StableName;  // 唯一标识符
+	FIntPoint QuantizedLocation = FIntPoint::ZeroValue; //量化位置，确定后不变
 	int32 GeneratedSlot = INDEX_NONE;
-	bool bGenerated = false;
+	bool bGenerated = false; // 区别手动还是自动生成的食物
 	bool bConsumed = false;
 };
 
+/**
+ * @brief 生成食物快照
+ * 用于在游戏运行时记录生成食物的状态，用于客户端中途加入时同步生成食物的状态
+ */
 USTRUCT()
 struct FFspGeneratedFoodSnapshot
 {
@@ -60,64 +68,72 @@ private:
 	void BroadcastRecentFrames();
 	void RequestMissingFrameHistory(float DeltaSeconds); //客户端连续缺帧超 1 秒时，向服务器请求补帧
 	void GetSortedSnakes(TArray<class ASnakePawn*>& OutSnakes) const;
-	void InitializeFoodRuntime();
-	void InitializeFoodSpawnRegions();
-	void ProcessFoodSpawning(int64 LogicFrame, const TArray<class ASnakePawn*>& SortedSnakes);
-	void ProcessFoodConsumption(const TArray<class ASnakePawn*>& SortedSnakes);
-	void ConsumeFood(FFspFoodRuntimeState& Food);
-	bool TrySpawnGeneratedFood(const TArray<class ASnakePawn*>& SortedSnakes);
-	FFspFoodRuntimeState* FindOrCreateGeneratedFoodSlot(
-		int32 Slot,
-		FIntPoint Location,
-		int32 HeightUnits);
-	void ActivateGeneratedFood(
-		FFspFoodRuntimeState& Food,
-		FIntPoint Location,
-		int32 HeightUnits);
+
+	void InitializeFoodRuntime(); //为已有的食物实例构建运行时状态
+	void InitializeFoodSpawnRegions(); //初始化食物生成区域
+	void ProcessFoodSpawning(int64 LogicFrame, const TArray<class ASnakePawn*>& SortedSnakes); //每帧检查是否需要生成食物
+	void ProcessFoodConsumption(const TArray<class ASnakePawn*>& SortedSnakes); // 食物的碰撞检测
+	void ConsumeFood(FFspFoodRuntimeState& Food); // 已消耗的食物隐藏其 Actor
+	bool TrySpawnGeneratedFood(const TArray<class ASnakePawn*>& SortedSnakes); //尝试生成食物，返回是否成功
+	FFspFoodRuntimeState* FindOrCreateGeneratedFoodSlot(int32 Slot,FIntPoint Location,int32 HeightUnits);
+	void ActivateGeneratedFood(FFspFoodRuntimeState& Food,FIntPoint Location,int32 HeightUnits);
 	void RebuildGeneratedFoodSnapshot();
 	void ApplyGeneratedFoodSnapshot();
 
 	UFUNCTION()
-	void OnRep_ConsumedFoodNames();
+	void OnRep_ConsumedFoodNames(); //中途加入的客户端在初始同步时使用，隐藏已被吃掉的食物
 	UFUNCTION()
 	void OnRep_GeneratedFoodSnapshot();
 
+	/**
+	 * @brief 食物相关设置
+	 * 用于配置食物的各种参数
+	 */
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Food")
 	TSubclassOf<AActor> FoodActorClass;	 // 食物 Actor 类
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Food", meta = (ClampMin = "1.0"))
 	float FoodConsumeRadius = 75.0f;  // 食物的碰撞检测半径
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Food", meta = (ClampMin = "1"))
 	int32 BodySegmentsPerFood = 3;  // 每个食物被吃掉后增加的蛇身段数
+
+	/**
+	 * @brief 食物生成相关设置
+	 * 用于配置食物生成的各种参数
+	 */
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Food Spawn", meta = (ClampMin = "0.1"))
-	float FoodSpawnIntervalSeconds = 3.0f;
+	float FoodSpawnIntervalSeconds = 3.0f; // 食物生成间隔时间，单位秒
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Food Spawn", meta = (ClampMin = "1"))
-	int32 MaximumGeneratedFoodCount = 32;
+	int32 MaximumGeneratedFoodCount = 32;  // 最大生成食物数量
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Food Spawn", meta = (ClampMin = "1"))
-	int32 FoodSpawnCandidateAttempts = 8;
+	int32 FoodSpawnCandidateAttempts = 8;  // 每次生成食物时尝试的候选位置数量，越大越容易生成成功，但会增加服务器计算量
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Food Spawn")
-	int32 FoodSpawnRandomSeed = 20260803;
+	int32 FoodSpawnRandomSeed = 20260803;  // 食物生成随机数种子，保证每次游戏生成的食物顺序一致
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Food Spawn", meta = (ClampMin = "0.0"))
-	float MinimumGeneratedFoodSpacing = 150.0f;
+	float MinimumGeneratedFoodSpacing = 150.0f; // 生成食物与已有食物的最小间距，单位厘米，避免生成位置重叠
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Food Spawn", meta = (ClampMin = "0.0"))
-	float MinimumSnakeSpawnDistance = 200.0f;
+	float MinimumSnakeSpawnDistance = 200.0f;  // 食物生成时与蛇的最小间距，单位厘米，避免生成在蛇身附近
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Food Spawn")
 	FVector DefaultFoodSpawnCenter = FVector(0.0, 0.0, 50.0);
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Food Spawn", meta = (ClampMin = "1.0"))
 	FVector2D DefaultFoodSpawnHalfExtent = FVector2D(2000.0, 2000.0);
 	// Existing peers consume deterministically; this initial snapshot repairs late joiners.
 	UPROPERTY(ReplicatedUsing = OnRep_ConsumedFoodNames)
-	TArray<FName> ConsumedFoodNames;
+	TArray<FName> ConsumedFoodNames;  // 已被吃掉的食物的稳定名称列表，客户端只在初始同步时使用
 	UPROPERTY(ReplicatedUsing = OnRep_GeneratedFoodSnapshot)
-	TArray<FFspGeneratedFoodSnapshot> GeneratedFoodSnapshot;
+	TArray<FFspGeneratedFoodSnapshot> GeneratedFoodSnapshot; // 生成食物的快照，用于中途加入的客户端同步生成食物的状态
 	UPROPERTY(Replicated)
 	int64 NextFoodSpawnLogicFrame = 0;
 	UPROPERTY(Replicated)
 	int32 FoodSpawnSequence = 0;
-	TArray<FFspFoodRuntimeState> FoodRuntimeStates;
+	TArray<FFspFoodRuntimeState> FoodRuntimeStates; // 运行时已有食物状态列表，按 StableName 排序，保证生成的食物顺序稳定
 	TArray<FQuantizedFoodSpawnRegion> FoodSpawnRegions;
 	bool bFoodRuntimeInitialized = false;
 	bool bFoodSpawnRegionsInitialized = false;
 
+	/**
+	 * @brief 帧相关
+	 * 用于处理服务器和客户端的帧同步逻辑
+	 */
 	UPROPERTY(Replicated)
 	int64 AuthoritativeServerFrame = 0; //权威当前步进帧
 

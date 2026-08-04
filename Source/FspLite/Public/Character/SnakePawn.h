@@ -28,7 +28,7 @@ public:
 	virtual void PawnClientRestart() override; ///玩家 重连 or 重新Possess 时重新应用输入映射
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	
-	void ApplySimulationFrame(int64 Frame, int16 QuantizedTurnInput); //推进一个逻辑帧（逻辑与表现层接口）
+	void ApplySimulationFrame(int64 Frame, int16 QuantizedTurnInput); //推进一个逻辑帧（逻辑与表现层唯一接口）
 	void AddBodySegments(int32 SegmentCount);
 	FIntPoint GetSimulationLocation() const { return SimulationState.Location; }
 	int64 GetSimulationFrame() const { return SimulationState.Frame; }
@@ -42,15 +42,16 @@ private:
 	void HandleTurnInput(const FInputActionValue& Value);
 	void HandleTurnInputCompleted(const FInputActionValue& Value);
 	void HandleLookInput(const FInputActionValue& Value);
+	
 	void SubmitTurnInput(int16 QuantizedTurnInput);
 	void UpdatePresentationTarget(bool bSnap);
 	void InitializeBody();
-	void EnsureBodySegmentActors();
+	
+	void EnsureBodySegmentActors(); //生成每一节身体的弱引用
 	void UpdateBodyPresentationTargets(bool bSnap);
 	int64 GetMaximumTrailHistoryDistance() const;
 
-	UFUNCTION()
-	void OnRep_BodySegmentCount();
+
 	
 	///组件
 	UPROPERTY(VisibleAnywhere, Category = "Snake|Components")
@@ -78,6 +79,9 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Camera", meta = (ClampMin = "-89.0", ClampMax = "89.0"))
 	float MaximumCameraPitch = -10.0f;
 
+	/**
+	 * 身体参数
+	 */
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Body")
 	TSubclassOf<AActor> BodySegmentClass;
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Body", meta = (ClampMin = "0"))
@@ -89,9 +93,32 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Body", meta = (ClampMin = "1.0"))
 	float BodySegmentSpacing = 52.0f;	    //身体间隔
 
-	// Existing peers grow deterministically; this initial snapshot repairs late joiners.
+
+
+	//帧同步核心状态（初始化时调用）
+	UPROPERTY(ReplicatedUsing = OnRep_SimulationState)
+	FSimpleSnakeSimulationState SimulationState;
+	UFUNCTION()
+	void OnRep_SimulationState(const FSimpleSnakeSimulationState& PreviousState); //避免中途加入追帧
+
 	UPROPERTY(ReplicatedUsing = OnRep_BodySegmentCount)
 	int32 BodySegmentCount = 3;
+	UFUNCTION()
+	void OnRep_BodySegmentCount();
+	
+	/**
+	 * 头部表现层
+	 * 表现层插值状态（渲染需要平滑——所以每收到一个新逻辑帧，就把"当前实际位置"设为插值起点、"逻辑帧目标位置"设为插值终点，`Tick` 里用 `PresentationAlpha` 做 Lerp 平滑过渡）
+	 */
+	float PresentationHeight = 0.0f;
+	float PresentationAlpha = 1.0f;
+	FVector PresentationStartLocation = FVector::ZeroVector;
+	FVector PresentationTargetLocation = FVector::ZeroVector;
+	float PresentationStartYaw = 0.0f;
+	float PresentationTargetYaw = 0.0f;
+	/**
+	 * 身体表现层
+	 */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<AActor>> BodySegmentActors;
 	FSimpleSnakeTrail BodyTrail;
@@ -99,18 +126,4 @@ private:
 	TArray<FVector> BodyPresentationTargetLocations;
 	TArray<float> BodyPresentationStartYaws;
 	TArray<float> BodyPresentationTargetYaws;
-
-	//帧同步核心状态（每次变化都RPC更新位置）
-	UPROPERTY(ReplicatedUsing = OnRep_SimulationState)
-	FSimpleSnakeSimulationState SimulationState;
-	UFUNCTION()
-	void OnRep_SimulationState(const FSimpleSnakeSimulationState& PreviousState); //只在pawn初始化时调用，避免中途加入追帧
-
-	///表现层插值状态（渲染需要平滑——所以每收到一个新逻辑帧，就把"当前实际位置"设为插值起点、"逻辑帧目标位置"设为插值终点，`Tick` 里用 `PresentationAlpha` 做 Lerp 平滑过渡）
-	float PresentationHeight = 0.0f;
-	float PresentationAlpha = 1.0f;
-	FVector PresentationStartLocation = FVector::ZeroVector;
-	FVector PresentationTargetLocation = FVector::ZeroVector;
-	float PresentationStartYaw = 0.0f;
-	float PresentationTargetYaw = 0.0f;
 };

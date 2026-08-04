@@ -178,7 +178,7 @@ void ASnakePawn::Tick(const float DeltaTime)
 			? FspLiteSimulation::ServerFrameRate
 			: FspLiteSimulation::LogicFrameRate));
 	
-	///位置和朝向插值，平滑渲染
+	///头部位置和朝向插值，平滑渲染
 	const FVector Location = FMath::Lerp(
 		PresentationStartLocation,
 		PresentationTargetLocation,
@@ -189,6 +189,7 @@ void ASnakePawn::Tick(const float DeltaTime)
 	const float Yaw = PresentationStartYaw + YawDelta * PresentationAlpha;
 	SetActorLocationAndRotation(Location, FRotator(0.0f, Yaw, 0.0f));
 
+	/// 每节身体插值渲染
 	for (int32 Index = 0; Index < BodySegmentActors.Num(); ++Index)
 	{
 		AActor* BodySegment = BodySegmentActors[Index];
@@ -368,19 +369,22 @@ void ASnakePawn::UpdateBodyPresentationTargets(const bool bSnap)
 			continue;
 		}
 
+		// 第 N(0-x) 节身体和头部的查询距离
 		const float DistanceCentimeters = HeadToFirstBodyDistance + Index * BodySegmentSpacing;
-		FIntPoint QuantizedLocation;
-		float TargetYaw = 0.0f;
+		FIntPoint QuantizedLocation; // 每节身体的位置
+		float TargetYaw = 0.0f;  // 每节身体的朝向
 		if (!BodyTrail.SampleDistanceBehindHead(
 			FMath::RoundToInt64(DistanceCentimeters * FspLiteSimulation::PositionUnitsPerCentimeter),
 			QuantizedLocation,
 			TargetYaw))
 		{
-			continue;
+			continue; // 如果无法采样出距离则不生成这一节身体
 		}
 		const FVector TargetLocation = FSimpleSnakeMovement::DequantizeLocation(
 			QuantizedLocation,
 			PresentationHeight);
+		
+		/// 记录插值起点和终点
 		if (bSnap)
 		{
 			BodyPresentationStartLocations[Index] = TargetLocation;
@@ -389,9 +393,11 @@ void ASnakePawn::UpdateBodyPresentationTargets(const bool bSnap)
 		}
 		else
 		{
+			// 当前身体位置
 			BodyPresentationStartLocations[Index] = BodySegment->GetActorLocation();
 			BodyPresentationStartYaws[Index] = BodySegment->GetActorRotation().Yaw;
 		}
+		// 采样点身体位置
 		BodyPresentationTargetLocations[Index] = TargetLocation;
 		BodyPresentationTargetYaws[Index] = TargetYaw;
 	}

@@ -1,9 +1,12 @@
 #include "Gameplay/SimpleSnakeGameplay.h"
 
+#include "Math/RandomStream.h"
 #include "Movement/SimpleSnakeMovement.h"
 
+#pragma region 工具函数
 namespace
 {
+//整数除法四舍五入到最近整数
 int64 DivideRoundNearest(const int64 Numerator, const int64 Denominator)
 {
 	check(Denominator > 0);
@@ -13,7 +16,8 @@ int64 DivideRoundNearest(const int64 Numerator, const int64 Denominator)
 	}
 	return -((-Numerator + Denominator / 2) / Denominator);
 }
-
+	
+// 获取两节身体间距离
 int64 GetSegmentLength(const FIntPoint& Start, const FIntPoint& End)
 {
 	const int64 DeltaX = static_cast<int64>(End.X) - Start.X;
@@ -28,11 +32,13 @@ int32 InterpolateCoordinate(const int32 Start, const int32 End, const int64 Nume
 	return FMath::RoundToInt(FMath::Lerp(static_cast<double>(Start), static_cast<double>(End), Alpha));
 }
 
+// 将三个输入（随机种子 + 生成序号 + 尝试次数）混合为伪随机值
 uint32 MixSpawnSeed(const uint32 Seed, const int32 SpawnSequence, const int32 Attempt)
 {
 	uint32 Value = Seed
 		^ (static_cast<uint32>(SpawnSequence) * 0x9e3779b9u)
 		^ (static_cast<uint32>(Attempt + 1) * 0x85ebca6bu);
+	///哈希算法
 	Value ^= Value >> 16;
 	Value *= 0x7feb352du;
 	Value ^= Value >> 15;
@@ -41,7 +47,9 @@ uint32 MixSpawnSeed(const uint32 Seed, const int32 SpawnSequence, const int32 At
 	return Value;
 }
 }
+#pragma endregion 工具函数
 
+#pragma region 拖尾链操作
 void FSimpleSnakeTrail::Reset(
 	const FIntPoint HeadLocation,
 	const int32 QuantizedYaw,
@@ -54,6 +62,7 @@ void FSimpleSnakeTrail::Reset(
 	double CosYaw = 0.0;
 	FMath::SinCos(&SinYaw, &CosYaw, YawRadians);
 
+	///初始化时生成两个采样点：一个在头部正后方 最大身体长度 距离处（模拟"尾巴"），一个是头部本身
 	const FIntPoint TailLocation(
 		HeadLocation.X - FMath::RoundToInt64(CosYaw * InitialHistoryDistance),
 		HeadLocation.Y - FMath::RoundToInt64(SinYaw * InitialHistoryDistance));
@@ -68,6 +77,7 @@ void FSimpleSnakeTrail::AddHeadSample(const FIntPoint HeadLocation)
 		Samples.Add({HeadLocation, 0});
 		return;
 	}
+	/// 头部无位置变化不添加采样点
 	if (Samples.Last().Location == HeadLocation)
 	{
 		return;
@@ -85,10 +95,12 @@ void FSimpleSnakeTrail::TrimHistory(const int64 MaximumHistoryDistance)
 		return;
 	}
 
+	//当前实际里程
 	const int64 MinimumDistance = Samples.Last().DistanceFromStart - MaximumHistoryDistance;
+	
+	//当前实际里程 > 最大采样里程时： 逐一删除末尾采样点
 	int32 RemoveCount = 0;
-	while (RemoveCount + 1 < Samples.Num()
-		&& Samples[RemoveCount + 1].DistanceFromStart < MinimumDistance)
+	while (RemoveCount + 1 < Samples.Num() && Samples[RemoveCount + 1].DistanceFromStart < MinimumDistance)
 	{
 		++RemoveCount;
 	}
@@ -108,7 +120,10 @@ bool FSimpleSnakeTrail::SampleDistanceBehindHead(
 		return false;
 	}
 
+	//采样位置
 	const int64 TargetDistance = Samples.Last().DistanceFromStart - FMath::Max<int64>(0, DistanceBehindHead);
+	
+	//从尾巴开始找 该位置在哪一段（两个边界点）
 	int32 NewerSampleIndex = 1;
 	while (NewerSampleIndex < Samples.Num()
 		&& Samples[NewerSampleIndex].DistanceFromStart < TargetDistance)
@@ -121,16 +136,17 @@ bool FSimpleSnakeTrail::SampleDistanceBehindHead(
 	const FSimpleSnakeTrailSample& Newer = Samples[NewerSampleIndex];
 	const int64 SegmentDistance = Newer.DistanceFromStart - Older.DistanceFromStart;
 	if (TargetDistance <= Older.DistanceFromStart || SegmentDistance <= 0)
-	{
+	{ //目标位置刚好就是 Older 的位置
 		OutLocation = Older.Location;
 	}
 	else
-	{
+	{ //目标位置在 Older 和 Newer 之间
 		const int64 DistanceIntoSegment = TargetDistance - Older.DistanceFromStart;
 		OutLocation.X = InterpolateCoordinate(Older.Location.X, Newer.Location.X, DistanceIntoSegment, SegmentDistance);
 		OutLocation.Y = InterpolateCoordinate(Older.Location.Y, Newer.Location.Y, DistanceIntoSegment, SegmentDistance);
 	}
 
+	// 用 Newer - Older 算方向
 	const int64 DirectionX = static_cast<int64>(Newer.Location.X) - Older.Location.X;
 	const int64 DirectionY = static_cast<int64>(Newer.Location.Y) - Older.Location.Y;
 	OutYawDegrees = FMath::RadiansToDegrees(FMath::Atan2(
@@ -138,7 +154,9 @@ bool FSimpleSnakeTrail::SampleDistanceBehindHead(
 		static_cast<double>(DirectionX)));
 	return true;
 }
+#pragma endregion 拖尾链操作
 
+#pragma region 食物规则
 int32 FSimpleSnakeFoodRules::FindFirstConsumer(
 	const TArray<FIntPoint>& SortedHeadLocations,
 	const FIntPoint FoodLocation,
@@ -177,15 +195,21 @@ bool FSimpleSnakeFoodRules::SampleSpawnLocation(
 		return false;
 	}
 
+	// 1. 用 MixSpawnSeed 混合种子 → 创建确定性随机流
 	FRandomStream RandomStream(static_cast<int32>(MixSpawnSeed(RandomSeed, SpawnSequence, Attempt)));
+	// 2. 随机选一个区域
 	OutRegionIndex = RandomStream.RandRange(0, SortedRegions.Num() - 1);
 	const FQuantizedFoodSpawnRegion& Region = SortedRegions[OutRegionIndex];
+	
+	// 3. 在区域内随机采样局部坐标
 	const int32 LocalX = RandomStream.RandRange(-Region.HalfExtentX, Region.HalfExtentX);
 	const int32 LocalY = RandomStream.RandRange(-Region.HalfExtentY, Region.HalfExtentY);
+	// 4. 局部坐标 → 世界坐标（考虑区域旋转）
 	const int64 WorldDeltaX = static_cast<int64>(LocalX) * Region.AxisX.X
 		+ static_cast<int64>(LocalY) * Region.AxisY.X;
 	const int64 WorldDeltaY = static_cast<int64>(LocalX) * Region.AxisX.Y
 		+ static_cast<int64>(LocalY) * Region.AxisY.Y;
+	// 5. 除以 RegionAxisScale 回到量化坐标单位 + 加上区域中心
 	OutLocation.X = Region.Center.X + static_cast<int32>(
 		DivideRoundNearest(WorldDeltaX, RegionAxisScale));
 	OutLocation.Y = Region.Center.Y + static_cast<int32>(
@@ -210,3 +234,4 @@ bool FSimpleSnakeFoodRules::IsLocationClear(
 	}
 	return true;
 }
+#pragma endregion 食物规则

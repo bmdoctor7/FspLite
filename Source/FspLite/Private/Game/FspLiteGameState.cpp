@@ -18,6 +18,8 @@ AFspLiteGameState::AFspLiteGameState()
 	PrimaryActorTick.TickGroup = TG_PrePhysics; //物理模拟之前 Tick，保证本帧的位置更新能被物理/碰撞看到
 	bReplicates = true;
 	SetNetUpdateFrequency(10.0f);
+
+	// 生成食物的默认类
 	static ConstructorHelpers::FClassFinder<AActor> FoodClassFinder(
 		TEXT("/Game/Character/BP_Food"));
 	FoodActorClass = FoodClassFinder.Class;
@@ -41,6 +43,8 @@ void AFspLiteGameState::BeginPlay()
 void AFspLiteGameState::Tick(const float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	/// 使用 Accumulator 将非线性增加的 deltaseconds 累加并切割成等宽的模拟帧
+	/// 所以每个渲染帧（每个Tick）推进的模拟帧不一定相同
 	if (HasAuthority())
 	{
 		TickServer(DeltaSeconds);
@@ -341,6 +345,7 @@ void AFspLiteGameState::InitializeFoodRuntime()
 	}
 
 	FoodRuntimeStates.Reset();
+	/// 筛选出 food 实例后构建 FFspFoodRuntimeState
 	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
 	{
 		AActor* FoodActor = *It;
@@ -353,10 +358,13 @@ void AFspLiteGameState::InitializeFoodRuntime()
 		Food.StableName = FoodActor->GetFName();
 		Food.QuantizedLocation = FSimpleSnakeMovement::QuantizeLocation(FoodActor->GetActorLocation());
 		Food.bConsumed = ConsumedFoodNames.Contains(Food.StableName);
+
 		FoodActor->SetActorTickEnabled(false);
 		FoodActor->SetActorEnableCollision(false);
 		FoodActor->SetActorHiddenInGame(Food.bConsumed);
 	}
+
+	/// 按 StableName 排序，保证生成的食物顺序稳定
 	FoodRuntimeStates.Sort([](const FFspFoodRuntimeState& Left, const FFspFoodRuntimeState& Right)
 	{
 		return Left.StableName.LexicalLess(Right.StableName);
@@ -429,6 +437,7 @@ bool AFspLiteGameState::TrySpawnGeneratedFood(const TArray<ASnakePawn*>& SortedS
 	TArray<FIntPoint> ActiveFoodLocations;
 	for (const FFspFoodRuntimeState& Food : FoodRuntimeStates)
 	{
+		// 复用 自动生成且已被吃掉的 食物槽位
 		if (Food.bGenerated)
 		{
 			++GeneratedFoodCount;
@@ -437,11 +446,15 @@ bool AFspLiteGameState::TrySpawnGeneratedFood(const TArray<ASnakePawn*>& SortedS
 				FreeSlot = Food.GeneratedSlot;
 			}
 		}
+
+		// 收集未被吃掉的食物位置，避免生成在已有食物上
 		if (!Food.bConsumed && Food.Actor.IsValid())
 		{
 			ActiveFoodLocations.Add(Food.QuantizedLocation);
 		}
 	}
+
+	/// 如果没有空闲槽位，且已生成的食物数量达到上限，则不再生成新食物
 	if (FreeSlot == INDEX_NONE)
 	{
 		if (GeneratedFoodCount >= MaximumGeneratedFoodCount)
@@ -451,21 +464,27 @@ bool AFspLiteGameState::TrySpawnGeneratedFood(const TArray<ASnakePawn*>& SortedS
 		FreeSlot = GeneratedFoodCount;
 	}
 
+	/// 收集所有蛇的量化位置，避免新食物生成在蛇身上
 	TArray<FIntPoint> SnakeLocations;
 	SnakeLocations.Reserve(SortedSnakes.Num());
 	for (const ASnakePawn* Snake : SortedSnakes)
 	{
 		SnakeLocations.Add(Snake->GetSimulationLocation());
 	}
+
+
 	const int64 MinimumFoodDistance = FMath::RoundToInt64(
 		MinimumGeneratedFoodSpacing * FspLiteSimulation::PositionUnitsPerCentimeter);
 	const int64 MinimumSnakeDistance = FMath::RoundToInt64(
 		MinimumSnakeSpawnDistance * FspLiteSimulation::PositionUnitsPerCentimeter);
 
+	/// N次随机采样
 	for (int32 Attempt = 0; Attempt < FoodSpawnCandidateAttempts; ++Attempt)
 	{
 		FIntPoint Candidate;
 		int32 RegionIndex = INDEX_NONE;
+
+		/// 确定性随机：种子 + 序号 + 尝试次数 → 位置
 		if (!FSimpleSnakeFoodRules::SampleSpawnLocation(
 			static_cast<uint32>(FoodSpawnRandomSeed),
 			FoodSpawnSequence,
