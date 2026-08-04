@@ -12,6 +12,7 @@
 #include "UObject/ConstructorHelpers.h"
 #include "Kismet/GameplayStatics.h"
 #include "World/FspFoodSpawnArea.h"
+#include "World/FspWorldBounds.h"
 
 AFspLiteGameState::AFspLiteGameState()
 {
@@ -32,6 +33,7 @@ void AFspLiteGameState::BeginPlay()
 	InitializeFoodRuntime();
 	InitializeFoodSpawnRegions();
 	InitializeRespawnStarts();
+	InitializeWorldBounds();
 	ApplyGeneratedFoodSnapshot();
 	if (HasAuthority() && NextFoodSpawnLogicFrame <= 0)
 	{
@@ -367,10 +369,30 @@ void AFspLiteGameState::InitializeRespawnStarts()
 	bRespawnStartsInitialized = true;
 }
 
+void AFspLiteGameState::InitializeWorldBounds()
+{
+	if (bWorldBoundsInitialized || !GetWorld())
+	{
+		return;
+	}
+
+	WorldBounds.Reset();
+	for (TActorIterator<AFspWorldBounds> It(GetWorld()); It; ++It)
+	{
+		WorldBounds.Add(It->BuildQuantizedBounds());
+	}
+	WorldBounds.Sort([](const FQuantizedSnakeWorldBounds& Left, const FQuantizedSnakeWorldBounds& Right)
+	{
+		return Left.StableName.LexicalLess(Right.StableName);
+	});
+	bWorldBoundsInitialized = true;
+}
+
 void AFspLiteGameState::ProcessSnakeCollisions(
 	const int64 LogicFrame,
 	const TArray<ASnakePawn*>& SortedSnakes)
 {
+	InitializeWorldBounds();
 	const int64 HeadRadius = FMath::RoundToInt64(
 		HeadCollisionRadius * FspLiteSimulation::PositionUnitsPerCentimeter);
 	const int64 BodyRadius = FMath::RoundToInt64(
@@ -399,6 +421,34 @@ void AFspLiteGameState::ProcessSnakeCollisions(
 	static const FName SelfBodyReason(TEXT("SelfBody"));
 	static const FName OtherHeadReason(TEXT("OtherHead"));
 	static const FName OtherBodyReason(TEXT("OtherBody"));
+	static const FName WorldBoundsReason(TEXT("WorldBounds"));
+	if (!WorldBounds.IsEmpty())
+	{
+		for (int32 Index = 0; Index < SortedSnakes.Num(); ++Index)
+		{
+			const ASnakePawn* Snake = SortedSnakes[Index];
+			if (!Snake || !Snake->IsAlive())
+			{
+				continue;
+			}
+
+			bool bInsideAnyBounds = false;
+			for (const FQuantizedSnakeWorldBounds& Bounds : WorldBounds)
+			{
+				if (FSimpleSnakeWorldBoundsRules::ContainsHead(
+					Snake->GetSimulationLocation(), HeadRadius, Bounds))
+				{
+					bInsideAnyBounds = true;
+					break;
+				}
+			}
+			if (!bInsideAnyBounds)
+			{
+				RecordDeath(Index, WorldBoundsReason);
+			}
+		}
+	}
+
 	for (int32 Index = 0; Index < SortedSnakes.Num(); ++Index)
 	{
 		const ASnakePawn* Snake = SortedSnakes[Index];

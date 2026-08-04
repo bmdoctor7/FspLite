@@ -77,6 +77,7 @@ private:
 	void RequestMissingFrameHistory(float DeltaSeconds); //客户端连续缺帧超 1 秒时，向服务器请求补帧
 	void GetSortedSnakes(TArray<class ASnakePawn*>& OutSnakes) const;
 	void InitializeRespawnStarts();
+	void InitializeWorldBounds();
 	void ProcessSnakeCollisions(int64 LogicFrame, const TArray<class ASnakePawn*>& SortedSnakes);
 	void ProcessSnakeRespawns(int64 LogicFrame, const TArray<class ASnakePawn*>& SortedSnakes);
 
@@ -114,6 +115,8 @@ private:
 	TArray<FFspRespawnStart> RespawnStarts;
 	bool bRespawnStartsInitialized = false;
 	bool bLoggedMissingRespawnStarts = false;
+	TArray<FQuantizedSnakeWorldBounds> WorldBounds;
+	bool bWorldBoundsInitialized = false;
 
 	/**
 	 * @brief 食物相关设置

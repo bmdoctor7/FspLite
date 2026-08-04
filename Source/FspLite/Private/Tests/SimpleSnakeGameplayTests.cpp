@@ -142,4 +142,30 @@ bool FSimpleSnakeCollisionRulesTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FSimpleSnakeWorldBoundsRulesTest,
+	"FspLite.Gameplay.WorldBoundsRules",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSimpleSnakeWorldBoundsRulesTest::RunTest(const FString& Parameters)
+{
+	FQuantizedSnakeWorldBounds Bounds;
+	Bounds.HalfExtentX = 1000;
+	Bounds.HalfExtentY = 500;
+	TestTrue(TEXT("A head fully inside the configured bounds survives"),
+		FSimpleSnakeWorldBoundsRules::ContainsHead(FIntPoint(900, 400), 100, Bounds));
+	TestFalse(TEXT("Touching the X boundary kills the head"),
+		FSimpleSnakeWorldBoundsRules::ContainsHead(FIntPoint(901, 0), 100, Bounds));
+	TestFalse(TEXT("Touching the Y boundary kills the head"),
+		FSimpleSnakeWorldBoundsRules::ContainsHead(FIntPoint(0, 401), 100, Bounds));
+
+	Bounds.AxisX = FIntPoint(0, FSimpleSnakeFoodRules::RegionAxisScale);
+	Bounds.AxisY = FIntPoint(-FSimpleSnakeFoodRules::RegionAxisScale, 0);
+	TestTrue(TEXT("Rotated bounds use their local axes"),
+		FSimpleSnakeWorldBoundsRules::ContainsHead(FIntPoint(-400, 900), 100, Bounds));
+	TestFalse(TEXT("Rotated bounds still reject an outside head"),
+		FSimpleSnakeWorldBoundsRules::ContainsHead(FIntPoint(-401, 0), 100, Bounds));
+	return true;
+}
+
 #endif

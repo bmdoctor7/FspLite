@@ -28,6 +28,16 @@ struct FSPLITE_API FQuantizedFoodSpawnRegion
 	FName StableName;
 };
 
+struct FSPLITE_API FQuantizedSnakeWorldBounds
+{
+	FIntPoint Center = FIntPoint::ZeroValue;
+	FIntPoint AxisX = FIntPoint(1000000, 0);
+	FIntPoint AxisY = FIntPoint(0, 1000000);
+	int32 HalfExtentX = 0;
+	int32 HalfExtentY = 0;
+	FName StableName;
+};
+
 
 /**
  * @brief 拖尾链操作
@@ -101,4 +111,13 @@ public:
 		int64 BodyRadius,
 		float RadiusScale);
 	static int32 SelectRespawnIndex(uint32 RandomSeed, int32 RespawnSequence, int32 NumRespawnStarts);
+};
+
+class FSPLITE_API FSimpleSnakeWorldBoundsRules
+{
+public:
+	static bool ContainsHead(
+		FIntPoint HeadLocation,
+		int64 HeadRadius,
+		const FQuantizedSnakeWorldBounds& Bounds);
 };

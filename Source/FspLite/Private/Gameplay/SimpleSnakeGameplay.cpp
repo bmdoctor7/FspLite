@@ -295,3 +295,21 @@ int32 FSimpleSnakeCollisionRules::SelectRespawnIndex(
 	FRandomStream RandomStream(static_cast<int32>(MixRespawnSeed(RandomSeed, RespawnSequence)));
 	return RandomStream.RandRange(0, NumRespawnStarts - 1);
 }
+
+bool FSimpleSnakeWorldBoundsRules::ContainsHead(
+	const FIntPoint HeadLocation,
+	const int64 HeadRadius,
+	const FQuantizedSnakeWorldBounds& Bounds)
+{
+	const int64 DeltaX = static_cast<int64>(HeadLocation.X) - Bounds.Center.X;
+	const int64 DeltaY = static_cast<int64>(HeadLocation.Y) - Bounds.Center.Y;
+	const int64 LocalX = DivideRoundNearest(
+		DeltaX * Bounds.AxisX.X + DeltaY * Bounds.AxisX.Y,
+		FSimpleSnakeFoodRules::RegionAxisScale);
+	const int64 LocalY = DivideRoundNearest(
+		DeltaX * Bounds.AxisY.X + DeltaY * Bounds.AxisY.Y,
+		FSimpleSnakeFoodRules::RegionAxisScale);
+	const int64 ClampedHeadRadius = FMath::Max<int64>(0, HeadRadius);
+	return FMath::Abs(LocalX) + ClampedHeadRadius <= Bounds.HalfExtentX
+		&& FMath::Abs(LocalY) + ClampedHeadRadius <= Bounds.HalfExtentY;
+}
