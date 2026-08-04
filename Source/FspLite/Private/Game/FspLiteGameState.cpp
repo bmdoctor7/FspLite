@@ -260,14 +260,16 @@ void AFspLiteGameState::ExecuteLogicFrame(
 	const int64 LogicFrame,
 	const TArray<FFspPlayerFrameInput>& Inputs)
 {
-	//客户端中每个player根据对应帧输入模拟
-	for (const FFspPlayerFrameInput& Input : Inputs)
+	//客户端中每个player根据对应帧输入先模拟移动
+	for (const auto& [Snake, QuantizedTurnInput] : Inputs)
 	{
-		if (Input.Snake)
+		if (Snake)
 		{
-			Input.Snake->ApplySimulationFrame(LogicFrame, Input.QuantizedTurnInput);
+			Snake->ApplySimulationFrame(LogicFrame, QuantizedTurnInput);
 		}
 	}
+	
+	/// 检查是否所有玩家都执行到同一个逻辑帧
 	TArray<ASnakePawn*> SortedSnakes;
 	GetSortedSnakes(SortedSnakes);
 	bool bSharedGameplayFrameReady = true;
@@ -279,6 +281,7 @@ void AFspLiteGameState::ExecuteLogicFrame(
 			break;
 		}
 	}
+	
 	if (bSharedGameplayFrameReady)
 	{
 		ProcessSnakeCollisions(LogicFrame, SortedSnakes);
@@ -356,11 +359,11 @@ void AFspLiteGameState::InitializeRespawnStarts()
 	{
 		const APlayerStart* PlayerStart = *It;
 		const FVector StartLocation = PlayerStart->GetActorLocation();
-		FFspRespawnStart& Start = RespawnStarts.AddDefaulted_GetRef();
-		Start.StableName = PlayerStart->GetFName();
-		Start.Location = FSimpleSnakeMovement::QuantizeLocation(StartLocation);
-		Start.Yaw = FSimpleSnakeMovement::QuantizeYaw(PlayerStart->GetActorRotation().Yaw);
-		Start.Height = StartLocation.Z;
+		auto& [StableName, Location, Yaw, Height] = RespawnStarts.AddDefaulted_GetRef();
+		StableName = PlayerStart->GetFName();
+		Location = FSimpleSnakeMovement::QuantizeLocation(StartLocation);
+		Yaw = FSimpleSnakeMovement::QuantizeYaw(PlayerStart->GetActorRotation().Yaw);
+		Height = StartLocation.Z;
 	}
 	RespawnStarts.Sort([](const FFspRespawnStart& Left, const FFspRespawnStart& Right)
 	{
@@ -368,7 +371,6 @@ void AFspLiteGameState::InitializeRespawnStarts()
 	});
 	bRespawnStartsInitialized = true;
 }
-
 void AFspLiteGameState::InitializeWorldBounds()
 {
 	if (bWorldBoundsInitialized || !GetWorld())
@@ -402,6 +404,7 @@ void AFspLiteGameState::ProcessSnakeCollisions(
 	TArray<FName> DeathReasons;
 	DeathReasons.Init(NAME_None, SortedSnakes.Num());
 
+	///获取每个玩家的每节身体量化位置
 	for (int32 Index = 0; Index < SortedSnakes.Num(); ++Index)
 	{
 		if (SortedSnakes[Index] && SortedSnakes[Index]->IsAlive())
@@ -410,6 +413,7 @@ void AFspLiteGameState::ProcessSnakeCollisions(
 		}
 	}
 
+	/// 记录每个玩家死亡原因
 	auto RecordDeath = [&DeathReasons](const int32 Index, const FName Reason)
 	{
 		if (DeathReasons.IsValidIndex(Index) && DeathReasons[Index].IsNone())
@@ -422,6 +426,7 @@ void AFspLiteGameState::ProcessSnakeCollisions(
 	static const FName OtherHeadReason(TEXT("OtherHead"));
 	static const FName OtherBodyReason(TEXT("OtherBody"));
 	static const FName WorldBoundsReason(TEXT("WorldBounds"));
+	// 先处理碰到世界边界的死亡
 	if (!WorldBounds.IsEmpty())
 	{
 		for (int32 Index = 0; Index < SortedSnakes.Num(); ++Index)
@@ -449,6 +454,7 @@ void AFspLiteGameState::ProcessSnakeCollisions(
 		}
 	}
 
+	/// 判断是否碰到自身身体
 	for (int32 Index = 0; Index < SortedSnakes.Num(); ++Index)
 	{
 		const ASnakePawn* Snake = SortedSnakes[Index];
@@ -465,6 +471,7 @@ void AFspLiteGameState::ProcessSnakeCollisions(
 		}
 	}
 
+	/// 判断是否碰到其他蛇的头部
 	for (int32 FirstIndex = 0; FirstIndex < SortedSnakes.Num(); ++FirstIndex)
 	{
 		const ASnakePawn* FirstSnake = SortedSnakes[FirstIndex];
@@ -488,6 +495,7 @@ void AFspLiteGameState::ProcessSnakeCollisions(
 		}
 	}
 
+	/// 判断是否碰到其他蛇的身体
 	for (int32 SnakeIndex = 0; SnakeIndex < SortedSnakes.Num(); ++SnakeIndex)
 	{
 		const ASnakePawn* Snake = SortedSnakes[SnakeIndex];
@@ -546,12 +554,14 @@ void AFspLiteGameState::ProcessSnakeRespawns(
 		{
 			continue;
 		}
+		/// 确认重生帧
 		const int64 RespawnLogicFrame = Snake->GetRespawnLogicFrame();
 		if (RespawnLogicFrame != INDEX_NONE && LogicFrame < RespawnLogicFrame)
 		{
 			continue;
 		}
 
+		/// 确认重生点和重生时状态
 		FIntPoint RespawnLocation = Snake->GetSimulationLocation();
 		int32 RespawnYaw = Snake->GetSimulationYaw();
 		float RespawnHeight = Snake->GetSimulationHeight();
@@ -560,6 +570,7 @@ void AFspLiteGameState::ProcessSnakeRespawns(
 			RespawnSequence,
 			RespawnStarts.Num());
 		++RespawnSequence;
+		
 		if (RespawnStarts.IsValidIndex(RespawnStartIndex))
 		{
 			const FFspRespawnStart& Start = RespawnStarts[RespawnStartIndex];
@@ -572,14 +583,14 @@ void AFspLiteGameState::ProcessSnakeRespawns(
 			bLoggedMissingRespawnStarts = true;
 			if (HasAuthority())
 			{
-				UE_LOG(LogFspLite, Warning, TEXT("No PlayerStart found; respawning at the death location."));
+				UE_LOG(LogFspLite, Error, TEXT("No PlayerStart found; respawning at the death location."));
 			}
 		}
 
 		Snake->RespawnAt(LogicFrame, RespawnLocation, RespawnYaw, RespawnHeight);
 		if (HasAuthority())
 		{
-			UE_LOG(LogFspLite, Display, TEXT("Snake %s respawned logicFrame=%lld startIndex=%d"),
+			UE_LOG(LogFspLite, Warning, TEXT("Snake %s respawned logicFrame=%lld startIndex=%d"),
 				*Snake->GetName(), LogicFrame, RespawnStartIndex);
 		}
 	}

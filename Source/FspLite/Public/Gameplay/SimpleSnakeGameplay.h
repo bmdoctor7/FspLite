@@ -28,6 +28,9 @@ struct FSPLITE_API FQuantizedFoodSpawnRegion
 	FName StableName;
 };
 
+/**
+ * @brief 世界边界
+ */
 struct FSPLITE_API FQuantizedSnakeWorldBounds
 {
 	FIntPoint Center = FIntPoint::ZeroValue;
@@ -54,7 +57,7 @@ public:
 	// 修剪历史采样点，只保留一定数量的采样点（ ≈ MaximumTrailHistoryDistance / MoveDistance）
 	void TrimHistory(int64 MaximumHistoryDistance);
 	
-	// 距离头部一定距离的身体在什么位置、朝哪个方向
+	// 确认待生成的身体是否在已有采样点上
 	bool SampleDistanceBehindHead(
 		int64 DistanceBehindHead,
 		FIntPoint& OutLocation,
@@ -95,14 +98,36 @@ public:
 		int64 MinimumDistance);
 };
 
+/**
+ * @brief 玩家碰撞规则
+ */
 class FSPLITE_API FSimpleSnakeCollisionRules
 {
 public:
+	/**
+	 * @brief 检查两个圆是否重叠
+	 * @param FirstLocation 第一个圆的中心位置
+	 * @param FirstRadius 第一个圆的半径
+	 * @param SecondLocation 第二个圆的中心位置
+	 * @param SecondRadius 第二个圆的半径
+	 * @return 如果两个圆重叠则返回true，否则返回false
+	 */
 	static bool DoCirclesOverlap(
 		FIntPoint FirstLocation,
 		int64 FirstRadius,
 		FIntPoint SecondLocation,
 		int64 SecondRadius);
+
+	/**
+	 * @brief 检查玩家头部是否与身体其他部分发生碰撞
+	 * @param HeadLocation 头部位置
+	 * @param BodyLocations 身体各节位置
+	 * @param IgnoredBodySegmentCount 忽略的身体节段数量
+	 * @param HeadRadius 头部半径
+	 * @param BodyRadius 身体半径
+	 * @param RadiusScale 半径缩放因子
+	 * @return 如果发生碰撞则返回true，否则返回false
+	 */
 	static bool HasSelfBodyCollision(
 		FIntPoint HeadLocation,
 		const TArray<FIntPoint>& BodyLocations,
@@ -110,12 +135,27 @@ public:
 		int64 HeadRadius,
 		int64 BodyRadius,
 		float RadiusScale);
+
+	/**
+	 * 选择重生点
+	 * @param RandomSeed 随机种子
+	 * @param RespawnSequence 重生序列
+	 * @param NumRespawnStarts 重生点数量
+	 * @return 选择的重生点索引
+	 */
 	static int32 SelectRespawnIndex(uint32 RandomSeed, int32 RespawnSequence, int32 NumRespawnStarts);
 };
 
 class FSPLITE_API FSimpleSnakeWorldBoundsRules
 {
 public:
+	/**
+	 * 检查头部是否在地图边界内
+	 * @param HeadLocation 头部位置
+	 * @param HeadRadius 头部半径
+	 * @param Bounds 地图边界
+	 * @return 如果头部在边界内则返回true，否则返回false
+	 */
 	static bool ContainsHead(
 		FIntPoint HeadLocation,
 		int64 HeadRadius,

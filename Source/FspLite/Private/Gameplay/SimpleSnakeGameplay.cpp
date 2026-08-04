@@ -292,7 +292,7 @@ int32 FSimpleSnakeCollisionRules::SelectRespawnIndex(
 	{
 		return INDEX_NONE;
 	}
-	FRandomStream RandomStream(static_cast<int32>(MixRespawnSeed(RandomSeed, RespawnSequence)));
+	const FRandomStream RandomStream(static_cast<int32>(MixRespawnSeed(RandomSeed, RespawnSequence)));
 	return RandomStream.RandRange(0, NumRespawnStarts - 1);
 }
 
@@ -303,6 +303,7 @@ bool FSimpleSnakeWorldBoundsRules::ContainsHead(
 {
 	const int64 DeltaX = static_cast<int64>(HeadLocation.X) - Bounds.Center.X;
 	const int64 DeltaY = static_cast<int64>(HeadLocation.Y) - Bounds.Center.Y;
+	/// 把世界坐标投影到边界的局部坐标系
 	const int64 LocalX = DivideRoundNearest(
 		DeltaX * Bounds.AxisX.X + DeltaY * Bounds.AxisX.Y,
 		FSimpleSnakeFoodRules::RegionAxisScale);

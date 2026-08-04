@@ -15,7 +15,7 @@ class FSPLITE_API AFspWorldBounds : public AActor
 public:
 	AFspWorldBounds();
 
-	FQuantizedSnakeWorldBounds BuildQuantizedBounds() const;
+	FQuantizedSnakeWorldBounds BuildQuantizedBounds() const; // 预处理量化边界数据
 
 private:
 	UPROPERTY(VisibleAnywhere, Category = "World Bounds")

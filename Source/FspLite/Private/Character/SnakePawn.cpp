@@ -470,7 +470,7 @@ void ASnakePawn::UpdateBodyPresentationTargets(const bool bSnap)
 			continue;
 		}
 
-		// 第 N(0-x) 节身体和头部的查询距离
+		// 第 N(0-x) 节身体的采样点查询距离
 		const float DistanceCentimeters = HeadToFirstBodyDistance + Index * BodySegmentSpacing;
 		FIntPoint QuantizedLocation; // 每节身体的位置
 		float TargetYaw = 0.0f;  // 每节身体的朝向
@@ -479,7 +479,7 @@ void ASnakePawn::UpdateBodyPresentationTargets(const bool bSnap)
 			QuantizedLocation,
 			TargetYaw))
 		{
-			continue; // 如果无法采样出距离则不生成这一节身体
+			continue; // 如果无对应采样点则不生成
 		}
 		const FVector TargetLocation = FSimpleSnakeMovement::DequantizeLocation(
 			QuantizedLocation,

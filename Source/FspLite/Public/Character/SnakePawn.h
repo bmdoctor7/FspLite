@@ -34,12 +34,13 @@ public:
 	int32 GetSimulationYaw() const { return SimulationState.Yaw; }
 	int64 GetSimulationFrame() const { return SimulationState.Frame; }
 	int32 GetBodySegmentCount() const { return BodySegmentCount; }
-	bool IsAlive() const { return SimulationState.bAlive; }
 	int64 GetRespawnLogicFrame() const { return SimulationState.RespawnLogicFrame; }
 	float GetSimulationHeight() const { return PresentationHeight; }
-	void GetBodySimulationLocations(TArray<FIntPoint>& OutLocations) const;
-	void Kill(int64 LogicFrame, int64 RespawnLogicFrame);
-	void RespawnAt(int64 LogicFrame, FIntPoint Location, int32 Yaw, float Height);
+	void GetBodySimulationLocations(TArray<FIntPoint>& OutLocations) const; // 返回每节身体的量化位置
+	
+	bool IsAlive() const { return SimulationState.bAlive; }
+	void Kill(int64 LogicFrame, int64 RespawnLogicFrame); // 将玩家标记为死亡
+	void RespawnAt(int64 LogicFrame, FIntPoint Location, int32 Yaw, float Height); // 在指定位置重生
 
 protected:
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
@@ -53,11 +54,11 @@ private:
 	void SubmitTurnInput(int16 QuantizedTurnInput);
 	void UpdatePresentationTarget(bool bSnap);
 	void InitializeBody();
-	void UpdateAlivePresentationState();
+	void UpdateAlivePresentationState(); // 标记为死亡的玩家隐藏
 	
 	void EnsureBodySegmentActors(); //生成每一节身体的弱引用，限制身体长度
-	void RemoveExcessBodySegmentActors();
-	void UpdateBodyPresentationTargets(bool bSnap);
+	void RemoveExcessBodySegmentActors(); // 重生后去除初始外的身体
+	void UpdateBodyPresentationTargets(bool bSnap); //确定下一帧各节身体的位置，以便后续插值平滑渲染
 	int64 GetMaximumTrailHistoryDistance() const;
 
 
@@ -72,7 +73,7 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Snake|Camera")
 	TObjectPtr<UCameraComponent> Camera;
 
-	//输入资产
+	///输入资产
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Input")
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Input")

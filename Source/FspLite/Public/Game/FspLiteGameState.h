@@ -23,6 +23,10 @@ struct FFspFoodRuntimeState
 	bool bConsumed = false;
 };
 
+/**
+ * @brief 重生点
+ * 用于在游戏运行时跟踪每个重生点的状态
+ */
 struct FFspRespawnStart
 {
 	FName StableName;
@@ -76,10 +80,11 @@ private:
 	void BroadcastRecentFrames();
 	void RequestMissingFrameHistory(float DeltaSeconds); //客户端连续缺帧超 1 秒时，向服务器请求补帧
 	void GetSortedSnakes(TArray<class ASnakePawn*>& OutSnakes) const;
-	void InitializeRespawnStarts();
-	void InitializeWorldBounds();
-	void ProcessSnakeCollisions(int64 LogicFrame, const TArray<class ASnakePawn*>& SortedSnakes);
-	void ProcessSnakeRespawns(int64 LogicFrame, const TArray<class ASnakePawn*>& SortedSnakes);
+	
+	void InitializeRespawnStarts(); // 初始化重生点
+	void InitializeWorldBounds(); // 初始化地图上所有的边界
+	void ProcessSnakeCollisions(int64 LogicFrame, const TArray<class ASnakePawn*>& SortedSnakes); // 处理玩家碰撞
+	void ProcessSnakeRespawns(int64 LogicFrame, const TArray<class ASnakePawn*>& SortedSnakes);   // 处理玩家重生
 
 	void InitializeFoodRuntime(); //为已有的食物实例构建运行时状态
 	void InitializeFoodSpawnRegions(); //初始化食物生成区域
@@ -92,31 +97,33 @@ private:
 	void RebuildGeneratedFoodSnapshot();
 	void ApplyGeneratedFoodSnapshot();
 
-	UFUNCTION()
-	void OnRep_ConsumedFoodNames(); //中途加入的客户端在初始同步时使用，隐藏已被吃掉的食物
-	UFUNCTION()
-	void OnRep_GeneratedFoodSnapshot();
 
+	/**
+	 * @brief 碰撞参数设置
+	 */
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Collision", meta = (ClampMin = "0.0"))
 	float HeadCollisionRadius = 40.0f;
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Collision", meta = (ClampMin = "0.0"))
 	float BodyCollisionRadius = 45.0f;
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Collision", meta = (ClampMin = "0"))
-	int32 SelfCollisionIgnoreBodySegments = 2;
+	int32 SelfCollisionIgnoreBodySegments = 2; // 忽略头部附近碰撞身体节数
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Collision", meta = (ClampMin = "0.0"))
 	float SelfCollisionRadiusScale = 0.8f;
 
+	/**
+	 * 重生相关参数
+	 */
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Respawn", meta = (ClampMin = "0.0"))
 	float RespawnDelaySeconds = 1.0f;
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Respawn")
 	int32 RespawnRandomSeed = 20260804;
 	UPROPERTY(Replicated)
 	int32 RespawnSequence = 0;
-	TArray<FFspRespawnStart> RespawnStarts;
-	bool bRespawnStartsInitialized = false;
-	bool bLoggedMissingRespawnStarts = false;
-	TArray<FQuantizedSnakeWorldBounds> WorldBounds;
-	bool bWorldBoundsInitialized = false;
+	TArray<FFspRespawnStart> RespawnStarts; // 存储多个重生点信息
+	bool bRespawnStartsInitialized = false; // 是否已量化所有重生点信息
+	bool bLoggedMissingRespawnStarts = false; // 保证缺少重生点时只输出一次日志
+	TArray<FQuantizedSnakeWorldBounds> WorldBounds; // 存储多个地图边界信息
+	bool bWorldBoundsInitialized = false; // 是否已量化所有地图边界信息
 
 	/**
 	 * @brief 食物相关设置
@@ -146,14 +153,19 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Food Spawn", meta = (ClampMin = "0.0"))
 	float MinimumSnakeSpawnDistance = 200.0f;  // 食物生成时与蛇的最小间距，单位厘米，避免生成在蛇身附近
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Food Spawn")
-	FVector DefaultFoodSpawnCenter = FVector(0.0, 0.0, 50.0);
+	FVector DefaultFoodSpawnCenter = FVector(0.0, 0.0, 50.0);  //默认食物生成区域的中心
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Food Spawn", meta = (ClampMin = "1.0"))
 	FVector2D DefaultFoodSpawnHalfExtent = FVector2D(2000.0, 2000.0);
-	// Existing peers consume deterministically; this initial snapshot repairs late joiners.
+	
+	// 网络同步和快照
 	UPROPERTY(ReplicatedUsing = OnRep_ConsumedFoodNames)
-	TArray<FName> ConsumedFoodNames;  // 已被吃掉的食物的稳定名称列表，客户端只在初始同步时使用
+	TArray<FName> ConsumedFoodNames;  // 已被吃掉的食物的稳定名称列表，客户端只在初始同步时使用，隐藏已被吃掉的食物
+	UFUNCTION()
+	void OnRep_ConsumedFoodNames();
 	UPROPERTY(ReplicatedUsing = OnRep_GeneratedFoodSnapshot)
 	TArray<FFspGeneratedFoodSnapshot> GeneratedFoodSnapshot; // 生成食物的快照，用于中途加入的客户端同步生成食物的状态
+	UFUNCTION()
+	void OnRep_GeneratedFoodSnapshot();
 	UPROPERTY(Replicated)
 	int64 NextFoodSpawnLogicFrame = 0;
 	UPROPERTY(Replicated)
