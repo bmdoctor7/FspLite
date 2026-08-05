@@ -16,6 +16,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Session")
 	FString GameMapPath = TEXT("/Game/Scene/NewMap");
 
+	// The Host stays in the lobby until the first remote player joins.
+	UPROPERTY(EditDefaultsOnly, Category = "Session", meta = (ClampMin = "1"))
+	int32 MinimumPlayersToStart = 2;
+
 private:
 	bool bTravelStarted = false;
 };

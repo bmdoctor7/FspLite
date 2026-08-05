@@ -19,7 +19,7 @@ public:
 
 protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Session", meta = (ClampMin = "2"))
-	int32 SessionPublicConnections = 4;
+	int32 SessionPublicConnections = 4; // 对话默认最大连接数
 
 	UPROPERTY(EditDefaultsOnly, Category = "Match", meta = (ClampMin = "1.0"))
 	float MatchDurationSeconds = 300.0f;

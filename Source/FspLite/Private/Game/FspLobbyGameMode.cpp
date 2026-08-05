@@ -2,8 +2,6 @@
 
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
-#include "MultiPlayerSessionSubsystem.h"
-#include "Engine/GameInstance.h"
 
 void AFspLobbyGameMode::PostLogin(APlayerController* NewPlayer)
 {
@@ -13,15 +11,7 @@ void AFspLobbyGameMode::PostLogin(APlayerController* NewPlayer)
 		return;
 	}
 
-	UMultiPlayerSessionSubsystem* SessionSubsystem = GetGameInstance()
-		? GetGameInstance()->GetSubsystem<UMultiPlayerSessionSubsystem>()
-		: nullptr;
-	if (!SessionSubsystem || SessionSubsystem->DesiredNumPublicConnections <= 0)
-	{
-		return;
-	}
-
-	if (GameState->PlayerArray.Num() < SessionSubsystem->DesiredNumPublicConnections)
+	if (GameState->PlayerArray.Num() < MinimumPlayersToStart)
 	{
 		return;
 	}
