@@ -1,12 +1,59 @@
 #include "Player/FspPlayerController.h"
 
+#include "Core/FspLiteLog.h"
 #include "Engine/World.h"
+#include "Game/FspLiteGameMode.h"
 #include "Game/FspLiteGameState.h"
 #include "Movement/SimpleSnakeMovement.h"
+#include "Menu.h"
+#include "UObject/ConstructorHelpers.h"
 
 AFspPlayerController::AFspPlayerController()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	static ConstructorHelpers::FClassFinder<UMenu> SessionMenuFinder(
+		TEXT("/MultiPlayerSession/WBP_Menu"));
+	SessionMenuClass = SessionMenuFinder.Class;
+}
+
+void AFspPlayerController::BeginPlay()
+{
+	Super::BeginPlay();
+	ShowSessionMenuOnMainMenu();
+}
+
+void AFspPlayerController::ShowSessionMenuOnMainMenu()
+{
+	if (!IsLocalController() || SessionMenu || !GetWorld()
+		|| !GetWorld()->GetMapName().EndsWith(TEXT("MainMenu")))
+	{
+		return;
+	}
+	if (!SessionMenuClass)
+	{
+		UE_LOG(LogFspLite, Error, TEXT("Session menu class /MultiPlayerSession/WBP_Menu is unavailable."));
+		return;
+	}
+
+	int32 NumPublicConnections = 4;
+	if (const AFspLiteGameMode* FspGameMode = GetWorld()->GetAuthGameMode<AFspLiteGameMode>())
+	{
+		NumPublicConnections = FspGameMode->GetSessionPublicConnections();
+	}
+
+	SessionMenu = CreateWidget<UMenu>(this, SessionMenuClass);
+	if (SessionMenu)
+	{
+		SessionMenu->MenuSetup(
+			NumPublicConnections,
+			TEXT("FspLite"),
+			TEXT("/Game/Scene/Lobby?game=/Script/FspLite.FspLobbyGameMode"));
+		UE_LOG(LogFspLite, Display, TEXT("Session menu ready for %d public connections."), NumPublicConnections);
+	}
+	else
+	{
+		UE_LOG(LogFspLite, Error, TEXT("Failed to create the session menu widget."));
+	}
 }
 
 void AFspPlayerController::Tick(const float DeltaSeconds)
@@ -47,7 +94,7 @@ void AFspPlayerController::GenerateAndSendInput(const float DeltaSeconds)
 	}
 
 	AFspLiteGameState* FrameGameState = GetWorld()->GetGameState<AFspLiteGameState>();
-	if (!FrameGameState || !GetPawn())
+	if (!FrameGameState || !FrameGameState->IsFrameSimulationActive() || !GetPawn())
 	{
 		return; //是否可安全继续处理输入
 	}

@@ -11,4 +11,20 @@ class FSPLITE_API AFspLiteGameMode : public AGameModeBase
 
 public:
 	AFspLiteGameMode();
+	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
+
+	int32 GetSessionPublicConnections() const { return SessionPublicConnections; }
+	float GetMatchDurationSeconds() const { return MatchDurationSeconds; }
+
+protected:
+	UPROPERTY(EditDefaultsOnly, Category = "Session", meta = (ClampMin = "2"))
+	int32 SessionPublicConnections = 4;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Match", meta = (ClampMin = "1.0"))
+	float MatchDurationSeconds = 300.0f;
+
+private:
+	float MatchStartTimeSeconds = 0.0f;
+	bool bMatchFinished = false;
 };

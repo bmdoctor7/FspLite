@@ -47,6 +47,10 @@ void AFspLiteGameState::BeginPlay()
 void AFspLiteGameState::Tick(const float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (!bFrameSimulationActive)
+	{
+		return;
+	}
 	/// 使用 Accumulator 将非线性增加的 deltaseconds 累加并切割成等宽的模拟帧
 	/// 所以每个渲染帧（每个Tick）推进的模拟帧不一定相同
 	if (HasAuthority())
@@ -64,6 +68,8 @@ void AFspLiteGameState::GetLifetimeReplicatedProps(
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AFspLiteGameState, AuthoritativeServerFrame);
+	DOREPLIFETIME(AFspLiteGameState, bFrameSimulationActive);
+	DOREPLIFETIME(AFspLiteGameState, MatchEndTimeSeconds);
 	DOREPLIFETIME_CONDITION(AFspLiteGameState, ConsumedFoodNames, COND_InitialOnly);
 	DOREPLIFETIME_CONDITION(AFspLiteGameState, GeneratedFoodSnapshot, COND_InitialOnly);
 	DOREPLIFETIME_CONDITION(AFspLiteGameState, NextFoodSpawnLogicFrame, COND_InitialOnly);
@@ -129,6 +135,22 @@ FFspFrameBatch AFspLiteGameState::BuildFrameHistory(
 		}
 	}
 	return Batch;
+}
+
+void AFspLiteGameState::SetFrameSimulationActive(const bool bActive)
+{
+	if (HasAuthority())
+	{
+		bFrameSimulationActive = bActive;
+	}
+}
+
+void AFspLiteGameState::SetMatchEndTimeSeconds(const float EndTimeSeconds)
+{
+	if (HasAuthority())
+	{
+		MatchEndTimeSeconds = EndTimeSeconds;
+	}
 }
 
 void AFspLiteGameState::TickServer(const float DeltaSeconds)

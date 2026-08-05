@@ -71,6 +71,10 @@ public:
 	void SubmitInputPacket(AFspPlayerController& Controller, const FFspInputPacket& Packet); //中转输入包
 	void ReceiveFrameBatch(const FFspFrameBatch& Batch);
 	FFspFrameBatch BuildFrameHistory(int64 FirstNeededServerFrame) const;
+	void SetFrameSimulationActive(bool bActive);
+	bool IsFrameSimulationActive() const { return bFrameSimulationActive; }
+	void SetMatchEndTimeSeconds(float EndTimeSeconds);
+	float GetMatchEndTimeSeconds() const { return MatchEndTimeSeconds; }
 
 private:
 	void TickServer(float DeltaSeconds);
@@ -181,6 +185,10 @@ private:
 	 */
 	UPROPERTY(Replicated)
 	int64 AuthoritativeServerFrame = 0; //权威当前步进帧
+	UPROPERTY(Replicated)
+	bool bFrameSimulationActive = true;
+	UPROPERTY(Replicated)
+	float MatchEndTimeSeconds = 0.0f;
 
 	FFspServerFrameBuffer ServerInputBuffer; //服务端帧缓冲池
 	FFspClientFrameBuffer ClientFrameBuffer; //客户端帧缓冲池

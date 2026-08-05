@@ -13,6 +13,7 @@ class FSPLITE_API AFspPlayerController : public APlayerController
 public:
 	AFspPlayerController();
 
+	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
 
 	void SetLocalTurnInput(int16 QuantizedTurnInput);
@@ -20,6 +21,7 @@ public:
 	void RequestFrameHistory(int64 FirstNeededServerFrame);
 
 private:
+	void ShowSessionMenuOnMainMenu();
 	void GenerateAndSendInput(float DeltaSeconds);
 	void SendInputPacket(const FFspInputPacket& Packet);
 
@@ -39,4 +41,8 @@ private:
 	int64 LastGeneratedTargetFrame = 0; //最后一次执行的帧号
 	int16 LocalTurnInput = 0; //当前帧确定性输入
 	double InputSendAccumulator = 0.0;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UMenu> SessionMenu;
+	TSubclassOf<class UMenu> SessionMenuClass;
 };
