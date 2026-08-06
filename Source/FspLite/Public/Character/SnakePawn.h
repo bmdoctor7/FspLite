@@ -34,6 +34,13 @@ public:
 	int32 GetSimulationYaw() const { return SimulationState.Yaw; }
 	int64 GetSimulationFrame() const { return SimulationState.Frame; }
 	int32 GetBodySegmentCount() const { return BodySegmentCount; }
+	int32 GetBoostFramesRemaining() const { return SimulationState.BoostFramesRemaining; }
+	int32 GetBoostDurationLogicFrames() const
+	{
+		return FMath::Max(
+			0,
+			FMath::RoundToInt(BoostDurationSeconds * FspLiteSimulation::LogicFrameRate));
+	}
 	int64 GetRespawnLogicFrame() const { return SimulationState.RespawnLogicFrame; }
 	float GetSimulationHeight() const { return PresentationHeight; }
 	void GetBodySimulationLocations(TArray<FIntPoint>& OutLocations) const; // 返回每节身体的量化位置

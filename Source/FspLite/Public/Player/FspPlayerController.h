@@ -23,6 +23,8 @@ public:
 
 private:
 	void ShowSessionMenuOnMainMenu();
+	void ShowPlayerHudOnGameplayMap();
+	void UpdatePlayerHud();
 	void GenerateAndSendInput(float DeltaSeconds);
 	void SendInputPacket(const FFspInputPacket& Packet);
 
@@ -47,4 +49,12 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<class UMenu> SessionMenu;
 	TSubclassOf<class UMenu> SessionMenuClass;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UUserWidget> PlayerHud;
+	UPROPERTY(Transient)
+	TObjectPtr<class UFspPlayerHudViewModel> PlayerHudViewModel;
+	UPROPERTY(EditDefaultsOnly, Category = "UI")
+	TSoftClassPtr<class UUserWidget> PlayerHudClass;
+	bool bPlayerHudSetupAttempted = false;
 };

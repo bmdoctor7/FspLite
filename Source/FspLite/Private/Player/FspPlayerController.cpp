@@ -4,8 +4,13 @@
 #include "Engine/World.h"
 #include "Game/FspLiteGameMode.h"
 #include "Game/FspLiteGameState.h"
+#include "Character/SnakePawn.h"
 #include "Movement/SimpleSnakeMovement.h"
 #include "Menu.h"
+#include "MVVMSubsystem.h"
+#include "UI/FspPlayerHudViewModel.h"
+#include "Blueprint/UserWidget.h"
+#include "View/MVVMView.h"
 #include "UObject/ConstructorHelpers.h"
 
 AFspPlayerController::AFspPlayerController()
@@ -14,12 +19,15 @@ AFspPlayerController::AFspPlayerController()
 	static ConstructorHelpers::FClassFinder<UMenu> SessionMenuFinder(
 		TEXT("/MultiPlayerSession/WBP_Menu"));
 	SessionMenuClass = SessionMenuFinder.Class;
+	PlayerHudClass = TSoftClassPtr<UUserWidget>(
+		FSoftObjectPath(TEXT("/Game/Character/UI/WBP_SnakeUI.WBP_SnakeUI_C")));
 }
 
 void AFspPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
 	ShowSessionMenuOnMainMenu();
+	ShowPlayerHudOnGameplayMap();
 }
 
 void AFspPlayerController::ShowSessionMenuOnMainMenu()
@@ -56,9 +64,67 @@ void AFspPlayerController::ShowSessionMenuOnMainMenu()
 	}
 }
 
+void AFspPlayerController::ShowPlayerHudOnGameplayMap()
+{
+	if (bPlayerHudSetupAttempted || PlayerHud || !IsLocalController() || !GetWorld()
+		|| GetWorld()->GetMapName().EndsWith(TEXT("MainMenu"))
+		|| GetWorld()->GetMapName().EndsWith(TEXT("Lobby"))
+		|| !GetPawn())
+	{
+		return;
+	}
+	bPlayerHudSetupAttempted = true;
+	UClass* HudClass = PlayerHudClass.LoadSynchronous();
+	if (!HudClass)
+	{
+		UE_LOG(LogFspLite, Error, TEXT("Player HUD class /Game/Character/UI/WBP_SnakeUI is unavailable."));
+		return;
+	}
+
+	PlayerHudViewModel = NewObject<UFspPlayerHudViewModel>(this);
+	PlayerHud = CreateWidget<UUserWidget>(this, HudClass);
+	if (!PlayerHud || !PlayerHudViewModel)
+	{
+		UE_LOG(LogFspLite, Error, TEXT("Failed to create the player HUD or its MVVM viewmodel."));
+		return;
+	}
+
+	if (UMVVMView* View = UMVVMSubsystem::GetViewFromUserWidget(PlayerHud))
+	{
+		if (!View->SetViewModel(TEXT("PlayerHUD"), PlayerHudViewModel))
+		{
+			UE_LOG(LogFspLite, Warning,
+				TEXT("WBP_SnakeUI has no settable MVVM source named PlayerHUD."));
+		}
+	}
+	else
+	{
+		UE_LOG(LogFspLite, Warning,
+			TEXT("WBP_SnakeUI has no MVVM View extension. Add the PlayerHUD source and bindings in the widget designer."));
+	}
+	PlayerHud->AddToViewport(0);
+}
+
+void AFspPlayerController::UpdatePlayerHud()
+{
+	if (!PlayerHudViewModel || !GetWorld())
+	{
+		return;
+	}
+	const AFspLiteGameState* FrameGameState = GetWorld()->GetGameState<AFspLiteGameState>();
+	PlayerHudViewModel->UpdateFromGameplay(
+		GetPawn<ASnakePawn>(),
+		FrameGameState,
+		FrameGameState
+			? static_cast<float>(FrameGameState->GetServerWorldTimeSeconds())
+			: GetWorld()->GetTimeSeconds());
+}
+
 void AFspPlayerController::Tick(const float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	ShowPlayerHudOnGameplayMap();
+	UpdatePlayerHud();
 	GenerateAndSendInput(DeltaSeconds);
 }
 

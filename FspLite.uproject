@@ -32,6 +32,10 @@
 		{
 			"Name": "MultiPlayerSession",
 			"Enabled": true
+		},
+		{
+			"Name": "ModelViewViewModel",
+			"Enabled": true
 		}
 	]
 }
