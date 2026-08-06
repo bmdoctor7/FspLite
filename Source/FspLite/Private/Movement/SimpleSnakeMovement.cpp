@@ -31,7 +31,12 @@ int32 AddChecked(const int32 Value, const int64 Delta)
 }
 }
 
-void FSimpleSnakeMovement::Step(FSimpleSnakeSimulationState& State,const int16 QuantizedTurnInput)
+void FSimpleSnakeMovement::Step(
+	FSimpleSnakeSimulationState& State,
+	const int16 QuantizedTurnInput,
+	const bool bBoostRequested,
+	const int32 BoostSpeedMultiplierPercent,
+	const int32 BoostDurationLogicFrames)
 {
 	State.PreviousLocation = State.Location;
 	State.PreviousYaw = State.Yaw;
@@ -46,10 +51,22 @@ void FSimpleSnakeMovement::Step(FSimpleSnakeSimulationState& State,const int16 Q
 	const int64 TurnNumerator = static_cast<int64>(QuantizedTurnInput) * FspLiteSimulation::TurnRate;
 	State.Yaw = NormalizeYaw(State.Yaw + DivideRoundNearest(TurnNumerator, TurnDenominator));
 
+	if (bBoostRequested && State.BoostFramesRemaining <= 0)
+	{
+		State.BoostFramesRemaining = FMath::Max(0, BoostDurationLogicFrames);
+	}
+
 	///根据 Yaw 计算移动方向
-	const int64 MoveDistance = DivideRoundNearest(
+	int64 MoveDistance = DivideRoundNearest(
 		FspLiteSimulation::MoveSpeed,
 		FspLiteSimulation::LogicFrameRate);
+	if (State.BoostFramesRemaining > 0)
+	{
+		MoveDistance = DivideRoundNearest(
+			MoveDistance * FMath::Max(100, BoostSpeedMultiplierPercent),
+			100);
+		--State.BoostFramesRemaining;
+	}
 	const double YawRadians = FMath::DegreesToRadians(DequantizeYaw(State.Yaw));
 	double SinYaw = 0.0;
 	double CosYaw = 0.0;

@@ -54,6 +54,34 @@ bool FSimpleSnakeDeterminismTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FSimpleSnakeBoostDurationTest,
+	"FspLite.Movement.BoostDuration",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSimpleSnakeBoostDurationTest::RunTest(const FString& Parameters)
+{
+	FSimpleSnakeSimulationState State;
+	const int32 NormalDistancePerFrame = FMath::RoundToInt(
+		static_cast<double>(FspLiteSimulation::MoveSpeed)
+		/ FspLiteSimulation::LogicFrameRate);
+	const int32 BoostDistancePerFrame = FMath::RoundToInt(
+		static_cast<double>(NormalDistancePerFrame) * 2.0);
+
+	for (int32 Frame = 0; Frame < 120; ++Frame)
+	{
+		FSimpleSnakeMovement::Step(State, 0, Frame == 0, 200, 120);
+	}
+
+	TestEqual(TEXT("Boost lasts for the configured 120 logic frames"), State.Frame, static_cast<int64>(120));
+	TestEqual(TEXT("Boost moves at twice the normal fixed-frame distance"), State.Location.X, BoostDistancePerFrame * 120);
+	TestEqual(TEXT("Boost timer expires after the configured duration"), State.BoostFramesRemaining, 0);
+
+	FSimpleSnakeMovement::Step(State, 0);
+	TestEqual(TEXT("Movement returns to normal speed after boost"), State.Location.X, BoostDistancePerFrame * 120 + NormalDistancePerFrame);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FSimpleSnakeDeadStateTest,
 	"FspLite.Movement.DeadStateDoesNotAdvance",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

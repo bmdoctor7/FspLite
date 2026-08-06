@@ -28,7 +28,7 @@ public:
 	virtual void PawnClientRestart() override; ///玩家 重连 or 重新Possess 时重新应用输入映射
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	
-	void ApplySimulationFrame(int64 Frame, int16 QuantizedTurnInput); //推进一个逻辑帧（逻辑与表现层唯一接口）
+	void ApplySimulationFrame(int64 Frame, int16 QuantizedTurnInput, bool bBoostRequested); //推进一个逻辑帧（逻辑与表现层唯一接口）
 	void AddBodySegments(int32 SegmentCount);
 	FIntPoint GetSimulationLocation() const { return SimulationState.Location; }
 	int32 GetSimulationYaw() const { return SimulationState.Yaw; }
@@ -50,6 +50,7 @@ private:
 	void HandleTurnInput(const FInputActionValue& Value);
 	void HandleTurnInputCompleted(const FInputActionValue& Value);
 	void HandleLookInput(const FInputActionValue& Value);
+	void HandleBoostInput(const FInputActionValue& Value);
 	
 	void SubmitTurnInput(int16 QuantizedTurnInput);
 	void UpdatePresentationTarget(bool bSnap);
@@ -80,6 +81,8 @@ private:
 	TObjectPtr<UInputAction> MoveAction;
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Input")
 	TObjectPtr<UInputAction> LookAction;
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Input")
+	TObjectPtr<UInputAction> BoostAction;
 
 	///镜头参数
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Camera", meta = (ClampMin = "0.01"))
@@ -88,6 +91,13 @@ private:
 	float MinimumCameraPitch = -80.0f;
 	UPROPERTY(EditDefaultsOnly, Category = "Snake|Camera", meta = (ClampMin = "-89.0", ClampMax = "89.0"))
 	float MaximumCameraPitch = -10.0f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Boost", meta = (ClampMin = "1.0"))
+	float BoostSpeedMultiplier = 2.0f;
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Boost", meta = (ClampMin = "0.0"))
+	float BoostDurationSeconds = 2.0f;
+	UPROPERTY(EditDefaultsOnly, Category = "Snake|Boost", meta = (ClampMin = "0"))
+	int32 BoostBodySegmentCost = 3;
 
 	/**
 	 * 身体参数

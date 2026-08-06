@@ -70,6 +70,14 @@ void AFspPlayerController::SetLocalTurnInput(const int16 QuantizedTurnInput)
 	}
 }
 
+void AFspPlayerController::RequestBoost()
+{
+	if (IsLocalController())
+	{
+		bBoostRequested = true;
+	}
+}
+
 void AFspPlayerController::SendFrameBatch(const FFspFrameBatch& Batch)
 {
 	if (HasAuthority() && !IsLocalController())
@@ -118,12 +126,22 @@ void AFspPlayerController::GenerateAndSendInput(const float DeltaSeconds)
 	 * 提前预测玩家未来几帧的输入不变（每次输入后有0中止所以相当于预测后续无输入）
 	 */
 	bool bGeneratedInput = false;
+	bool bBoostAssigned = false;
 	for (int64 TargetFrame = LastGeneratedTargetFrame + 1;TargetFrame <= DesiredTargetFrame;++TargetFrame)
 	{
 		FFspVKey& VKey = LocalInputHistory.FindOrAdd(TargetFrame);
 		VKey.TargetServerFrame = TargetFrame;
 		VKey.QuantizedTurnInput = LocalTurnInput;
+		VKey.bBoostRequested = bBoostRequested && !bBoostAssigned;
+		if (VKey.bBoostRequested)
+		{
+			bBoostAssigned = true;
+		}
 		bGeneratedInput = true; //有新生成帧才发包
+	}
+	if (bBoostAssigned)
+	{
+		bBoostRequested = false;
 	}
 	LastGeneratedTargetFrame = FMath::Max(LastGeneratedTargetFrame, DesiredTargetFrame);
 

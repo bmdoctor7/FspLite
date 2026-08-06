@@ -59,14 +59,18 @@ ASnakePawn::ASnakePawn()
 		TEXT("/Game/Character/Input/IA_Move.IA_Move"));
 	static ConstructorHelpers::FObjectFinder<UInputAction> LookActionFinder(
 		TEXT("/Game/Character/Input/IA_Look.IA_Look"));
+	static ConstructorHelpers::FObjectFinder<UInputAction> BoostActionFinder(
+		TEXT("/Game/Character/Input/IA_Boost.IA_Boost"));
 	static ConstructorHelpers::FClassFinder<AActor> BodySegmentClassFinder(
 		TEXT("/Game/Character/BP_SnakeBody"));
 	checkf(MappingContextFinder.Succeeded(), TEXT("IMC_Snake is required by ASnakePawn."));
 	checkf(MoveActionFinder.Succeeded(), TEXT("IA_Move is required by ASnakePawn."));
 	checkf(LookActionFinder.Succeeded(), TEXT("IA_Look is required by ASnakePawn."));
+	checkf(BoostActionFinder.Succeeded(), TEXT("IA_Boost is required by ASnakePawn."));
 	DefaultMappingContext = MappingContextFinder.Object;
 	MoveAction = MoveActionFinder.Object;
 	LookAction = LookActionFinder.Object;
+	BoostAction = BoostActionFinder.Object;
 	BodySegmentClass = BodySegmentClassFinder.Class;
 }
 void ASnakePawn::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -125,6 +129,7 @@ void ASnakePawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent
 	EnhancedInput->BindAction(MoveAction,ETriggerEvent::Triggered,this,&ThisClass::HandleTurnInput);
 	EnhancedInput->BindAction(MoveAction,ETriggerEvent::Completed,this,&ThisClass::HandleTurnInputCompleted);
 	EnhancedInput->BindAction(LookAction,ETriggerEvent::Triggered,this,&ThisClass::HandleLookInput);
+	EnhancedInput->BindAction(BoostAction,ETriggerEvent::Started,this,&ThisClass::HandleBoostInput);
 	ApplyInputMappingContext();
 }
 void ASnakePawn::ApplyInputMappingContext()
@@ -160,6 +165,14 @@ void ASnakePawn::HandleLookInput(const FInputActionValue& Value)
 		MaximumCameraPitch);
 	CameraRotation.Roll = 0.0f;
 	CameraBoom->SetRelativeRotation(CameraRotation);
+}
+
+void ASnakePawn::HandleBoostInput(const FInputActionValue& Value)
+{
+	if (AFspPlayerController* FrameController = Cast<AFspPlayerController>(GetController()))
+	{
+		FrameController->RequestBoost();
+	}
 }
 
 void ASnakePawn::Tick(const float DeltaTime)
@@ -219,7 +232,10 @@ void ASnakePawn::PawnClientRestart()
 
 
 
-void ASnakePawn::ApplySimulationFrame(const int64 Frame,const int16 QuantizedTurnInput)
+void ASnakePawn::ApplySimulationFrame(
+	const int64 Frame,
+	const int16 QuantizedTurnInput,
+	const bool bBoostRequested)
 {
 	///执行过的帧丢弃
 	if (Frame <= SimulationState.Frame)
@@ -240,7 +256,29 @@ void ASnakePawn::ApplySimulationFrame(const int64 Frame,const int16 QuantizedTur
 	}
 
 	///改变当前帧状态和历史帧状态
-	FSimpleSnakeMovement::Step(SimulationState, QuantizedTurnInput);
+	const int32 BoostSpeedMultiplierPercent = FMath::Max(
+		100,
+		FMath::RoundToInt(BoostSpeedMultiplier * 100.0f));
+	const int32 BoostDurationLogicFrames = FMath::Max(
+		0,
+		FMath::RoundToInt(BoostDurationSeconds * FspLiteSimulation::LogicFrameRate));
+	const int32 BodySegmentCost = FMath::Max(0, BoostBodySegmentCost);
+	const bool bCanStartBoost = bBoostRequested
+		&& SimulationState.bAlive
+		&& SimulationState.BoostFramesRemaining <= 0
+		&& BoostDurationLogicFrames > 0
+		&& BodySegmentCount >= BodySegmentCost;
+	if (bCanStartBoost)
+	{
+		BodySegmentCount -= BodySegmentCost;
+		RemoveExcessBodySegmentActors();
+	}
+	FSimpleSnakeMovement::Step(
+		SimulationState,
+		QuantizedTurnInput,
+		bCanStartBoost,
+		BoostSpeedMultiplierPercent,
+		BoostDurationLogicFrames);
 	if (SimulationState.bAlive)
 	{
 		BodyTrail.AddHeadSample(SimulationState.Location);
@@ -313,6 +351,7 @@ void ASnakePawn::RespawnAt(
 	SimulationState.Yaw = Yaw;
 	SimulationState.bAlive = true;
 	SimulationState.RespawnLogicFrame = INDEX_NONE;
+	SimulationState.BoostFramesRemaining = 0;
 	PresentationHeight = Height;
 
 	BodySegmentCount = FMath::Clamp(InitialBodySegmentCount, 0, MaximumBodySegmentCount);

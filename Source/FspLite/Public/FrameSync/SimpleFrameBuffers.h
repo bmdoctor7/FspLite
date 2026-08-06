@@ -5,6 +5,12 @@
 
 class ASnakePawn;
 
+struct FFspBufferedInput
+{
+	int16 QuantizedTurnInput = 0;
+	bool bBoostRequested = false;
+};
+
 /*
  * 服务器帧缓冲器
  * 收集客户端发来的输入，在服务器步进每帧时汇总
@@ -26,8 +32,8 @@ public:
 	void Reset();
 
 private:
-	TMap<int64, TMap<TWeakObjectPtr<ASnakePawn>, int16>> PendingInputsByFrame; //所有待处理输入
-	TMap<TWeakObjectPtr<ASnakePawn>, int16> LastInputBySnake; //每个玩家最近一次成功获取到的输入
+	TMap<int64, TMap<TWeakObjectPtr<ASnakePawn>, FFspBufferedInput>> PendingInputsByFrame; //所有待处理输入
+	TMap<TWeakObjectPtr<ASnakePawn>, FFspBufferedInput> LastInputBySnake; //每个玩家最近一次成功获取到的输入
 };
 
 /*

@@ -283,11 +283,14 @@ void AFspLiteGameState::ExecuteLogicFrame(
 	const TArray<FFspPlayerFrameInput>& Inputs)
 {
 	//客户端中每个player根据对应帧输入先模拟移动
-	for (const auto& [Snake, QuantizedTurnInput] : Inputs)
+	for (const FFspPlayerFrameInput& Input : Inputs)
 	{
-		if (Snake)
+		if (Input.Snake)
 		{
-			Snake->ApplySimulationFrame(LogicFrame, QuantizedTurnInput);
+			Input.Snake->ApplySimulationFrame(
+				LogicFrame,
+				Input.QuantizedTurnInput,
+				Input.bBoostRequested);
 		}
 	}
 	

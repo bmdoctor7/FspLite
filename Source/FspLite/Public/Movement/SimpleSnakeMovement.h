@@ -70,13 +70,21 @@ struct FSPLITE_API FSimpleSnakeSimulationState
 	UPROPERTY()
 	int64 RespawnLogicFrame = INDEX_NONE;
 
+	UPROPERTY()
+	int32 BoostFramesRemaining = 0;
+
 	bool operator==(const FSimpleSnakeSimulationState& Other) const = default;
 };
 
 class FSPLITE_API FSimpleSnakeMovement
 {
 public:
-	static void Step(FSimpleSnakeSimulationState& State, int16 QuantizedTurnInput);
+	static void Step(
+		FSimpleSnakeSimulationState& State,
+		int16 QuantizedTurnInput,
+		bool bBoostRequested = false,
+		int32 BoostSpeedMultiplierPercent = 200,
+		int32 BoostDurationLogicFrames = 120);
 	static int32 QuantizeYaw(float YawDegrees); // 确定性量化角度
 	static float DequantizeYaw(int32 QuantizedYaw); // 还原量化角度
 	static FIntPoint QuantizeLocation(const FVector& Location);

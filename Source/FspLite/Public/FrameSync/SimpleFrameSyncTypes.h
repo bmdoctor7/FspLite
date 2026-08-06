@@ -17,6 +17,10 @@ struct FSPLITE_API FFspVKey
 
 	UPROPERTY()
 	int16 QuantizedTurnInput = 0;
+
+	// A one-frame trigger. It must not be repeated when the server fills a missing input.
+	UPROPERTY()
+	bool bBoostRequested = false;
 };
 
 //输入包（多个逻辑输入）
@@ -40,6 +44,9 @@ struct FSPLITE_API FFspPlayerFrameInput
 
 	UPROPERTY()
 	int16 QuantizedTurnInput = 0;
+
+	UPROPERTY()
+	bool bBoostRequested = false;
 };
 
 //服务器帧（所有玩家帧输入、帧号）

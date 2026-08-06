@@ -19,7 +19,7 @@ int32 FFspServerFrameBuffer::SubmitInputPacket(ASnakePawn& Snake,const FFspInput
 
 		PendingInputsByFrame.FindOrAdd(VKey.TargetServerFrame).Add(
 			SnakeKey,
-			VKey.QuantizedTurnInput);
+			FFspBufferedInput{ VKey.QuantizedTurnInput, VKey.bBoostRequested });
 		++AcceptedCount;
 	}
 	return AcceptedCount;
@@ -35,7 +35,7 @@ FFspServerFrame FFspServerFrameBuffer::FinalizeFrame(
 	Result.Inputs.Reserve(Snakes.Num());
 	OutMissingInputCount = 0;
 
-	const TMap<TWeakObjectPtr<ASnakePawn>, int16>* FrameInputs = PendingInputsByFrame.Find(ServerFrame); 
+	const TMap<TWeakObjectPtr<ASnakePawn>, FFspBufferedInput>* FrameInputs = PendingInputsByFrame.Find(ServerFrame);
 	for (ASnakePawn* Snake : Snakes)
 	{
 		if (!Snake)
@@ -44,30 +44,31 @@ FFspServerFrame FFspServerFrameBuffer::FinalizeFrame(
 		}
 
 		const TWeakObjectPtr<ASnakePawn> SnakeKey(Snake);
-		int16 Input = 0;
+		FFspBufferedInput Input;
 		if (FrameInputs)
 		{
-			if (const int16* SubmittedInput = FrameInputs->Find(SnakeKey))
+			if (const FFspBufferedInput* SubmittedInput = FrameInputs->Find(SnakeKey))
 			{
 				Input = *SubmittedInput;
 			}
 			else
 			{
 				//缺输入不卡帧
-				Input = LastInputBySnake.FindRef(SnakeKey);
+				Input.QuantizedTurnInput = LastInputBySnake.FindRef(SnakeKey).QuantizedTurnInput;
 				++OutMissingInputCount;
 			}
 		}
 		else
 		{
-			Input = LastInputBySnake.FindRef(SnakeKey);
+			Input.QuantizedTurnInput = LastInputBySnake.FindRef(SnakeKey).QuantizedTurnInput;
 			++OutMissingInputCount;
 		}
 
 		LastInputBySnake.Add(SnakeKey, Input);
 		FFspPlayerFrameInput& FrameInput = Result.Inputs.AddDefaulted_GetRef();
 		FrameInput.Snake = Snake;
-		FrameInput.QuantizedTurnInput = Input;
+		FrameInput.QuantizedTurnInput = Input.QuantizedTurnInput;
+		FrameInput.bBoostRequested = Input.bBoostRequested;
 	}
 
 	for (auto It = PendingInputsByFrame.CreateIterator(); It; ++It)

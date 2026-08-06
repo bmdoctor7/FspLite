@@ -17,6 +17,7 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 
 	void SetLocalTurnInput(int16 QuantizedTurnInput);
+	void RequestBoost();
 	void SendFrameBatch(const FFspFrameBatch& Batch);
 	void RequestFrameHistory(int64 FirstNeededServerFrame);
 
@@ -40,6 +41,7 @@ private:
 	TMap<int64, FFspVKey> LocalInputHistory; //客户端的输入历史
 	int64 LastGeneratedTargetFrame = 0; //最后一次执行的帧号
 	int16 LocalTurnInput = 0; //当前帧确定性输入
+	bool bBoostRequested = false;
 	double InputSendAccumulator = 0.0;
 
 	UPROPERTY(Transient)
