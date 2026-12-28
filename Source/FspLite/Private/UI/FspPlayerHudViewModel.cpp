@@ -5,6 +5,7 @@
 
 namespace
 {
+	// 秒单位转换为标准时间格式
 FText FormatRemainingMatchTime(const float RemainingSeconds)
 {
 	const int32 TotalSeconds = FMath::Max(0, FMath::CeilToInt(RemainingSeconds));

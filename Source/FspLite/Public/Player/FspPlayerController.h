@@ -55,6 +55,6 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<class UFspPlayerHudViewModel> PlayerHudViewModel;
 	UPROPERTY(EditDefaultsOnly, Category = "UI")
-	TSoftClassPtr<class UUserWidget> PlayerHudClass;
+	TSoftClassPtr<class UUserWidget> PlayerHudClass; // 先保存“路径/引用”，需要时再加载并创建实例。
 	bool bPlayerHudSetupAttempted = false;
 };

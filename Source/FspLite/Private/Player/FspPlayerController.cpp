@@ -63,7 +63,6 @@ void AFspPlayerController::ShowSessionMenuOnMainMenu()
 		UE_LOG(LogFspLite, Error, TEXT("Failed to create the session menu widget."));
 	}
 }
-
 void AFspPlayerController::ShowPlayerHudOnGameplayMap()
 {
 	if (bPlayerHudSetupAttempted || PlayerHud || !IsLocalController() || !GetWorld()
@@ -104,7 +103,6 @@ void AFspPlayerController::ShowPlayerHudOnGameplayMap()
 	}
 	PlayerHud->AddToViewport(0);
 }
-
 void AFspPlayerController::UpdatePlayerHud()
 {
 	if (!PlayerHudViewModel || !GetWorld())
